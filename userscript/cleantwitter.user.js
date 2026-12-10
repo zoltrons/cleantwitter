@@ -5,7 +5,7 @@
 // @supportURL   https://github.com/zoltrons/cleantwitter/issues
 // @updateURL    https://github.com/zoltrons/cleantwitter/raw/main/userscript/cleantwitter.user.js
 // @downloadURL  https://github.com/zoltrons/cleantwitter/raw/main/userscript/cleantwitter.user.js
-// @version      1.3.0
+// @version      1.3.1
 // @description  X/Twitter cleaner and privacy shield: removes ads, blocks telemetry, strips tracking parameters, and restores the 2018-2020 Twitter look.
 // @match        https://x.com/*
 // @match        https://twitter.com/*

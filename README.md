@@ -17,7 +17,9 @@ It ships in three forms, all built from the same source:
 Download `cleantwitter-vX.Y.Z.zip` or `.crx` from the [latest release](https://github.com/zoltrons/cleantwitter/releases/latest).
 
 - **ZIP (works everywhere):** unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
-- **CRX:** drag the file onto `chrome://extensions`. Google Chrome only accepts CRX files from the Web Store, so use the ZIP there. Other Chromium browsers may accept it, depending on their policy.
+- **CRX (auto-updates):** drag the file onto `chrome://extensions` (in Helium: `helium://extensions`). The browser then checks [`updates.xml`](updates.xml) every few hours; **Update** in Developer mode checks right away. Google Chrome only accepts CRX files from the Web Store, so use the ZIP there. Other Chromium browsers may accept it, depending on their policy.
+
+Unpacked (ZIP) installs never auto-update. All install methods share the same extension ID, so switching keeps your settings.
 
 ### Userscript
 
@@ -110,7 +112,8 @@ userscript/, ublock/        generated, committed so they can be installed from a
    CRX_KEY=~/.config/cleantwitter/cleantwitter.pem bun run build
    ```
    `CHROME_BIN` can point at any Chromium binary (default: Helium). Keep the key private and backed up. The key decides the extension ID, and losing it means users must reinstall.
-3. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip` and `.crx` to a GitHub release.
+   The build also rewrites `updates.xml` to offer the new CRX.
+3. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip` and `.crx` to a GitHub release. Installed CRX copies update as soon as `updates.xml` on `main` points at the uploaded file.
 
 ## License
 

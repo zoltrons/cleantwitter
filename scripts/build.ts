@@ -265,7 +265,24 @@ if (crxKey) {
   rmSync(`${EXT}.crx`);
 }
 
-console.log(`Built CleanTwitter v${VERSION}:`);
+// 6. Auto-update manifest served from the repo (manifest.update_url); points at this version's release CRX
+const pubKey = Buffer.from(manifest.key, "base64");
+const appId = [...new Bun.CryptoHasher("sha256").update(pubKey).digest("hex").slice(0, 32)]
+  .map((c) => String.fromCharCode(97 + parseInt(c, 16)))
+  .join("");
+const crxUrl = `https://github.com/zoltrons/cleantwitter/releases/download/v${VERSION}/cleantwitter-v${VERSION}.crx`;
+await Bun.write(
+  join(ROOT, "updates.xml"),
+  `<?xml version="1.0" encoding="UTF-8"?>
+<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
+  <app appid="${appId}">
+    <updatecheck codebase="${crxUrl}" version="${VERSION}" />
+  </app>
+</gupdate>
+`
+);
+
+console.log(`Built CleanTwitter v${VERSION} (extension id ${appId}):`);
 console.log(`  dist/extension/                  unpacked extension`);
 console.log(`  dist/cleantwitter-v${VERSION}.zip   ${Bun.file(zipPath).size} bytes`);
 if (crxKey) console.log(`  dist/cleantwitter-v${VERSION}.crx   ${Bun.file(crxPath).size} bytes`);

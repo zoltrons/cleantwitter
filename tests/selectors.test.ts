@@ -686,6 +686,12 @@ describe("Build artifacts integrity", () => {
     expect(manifest.content_scripts[0].js).toContain("page-hook.js");
     expect(manifest.content_scripts[1].run_at).toBe("document_start");
 
+    // Auto-update: manifest points at updates.xml, which offers this version's release CRX
+    expect(manifest.update_url).toBe("https://raw.githubusercontent.com/zoltrons/cleantwitter/main/updates.xml");
+    const updates = readFileSync(join(ROOT, "updates.xml"), "utf8");
+    expect(updates).toContain(`version="${VERSION}"`);
+    expect(updates).toContain(`/releases/download/v${VERSION}/cleantwitter-v${VERSION}.crx`);
+
     const rules = JSON.parse(readFileSync(join(ROOT, "dist/extension/rules.json"), "utf8"));
     expect(Array.isArray(rules)).toBe(true);
     expect(rules.length).toBeGreaterThanOrEqual(37);

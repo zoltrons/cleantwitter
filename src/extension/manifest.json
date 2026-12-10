@@ -3,6 +3,8 @@
   "name": "CleanTwitter — 2018-2020 Classic",
   "description": "Ultra-fast X/Twitter cleaner & privacy shield. Blocks telemetry, auto-refresh, and t.co tracking; adds quick clean copy, For You dedupe, and language blocking.",
   "homepage_url": "https://github.com/zoltrons/cleantwitter",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkp+YlbId72+WbStOAJe1M3Y69sKKiIMnryG+2FSXYCk8El5ZmoMeUSxHeoUv5qbak1zSd4Dj+G+fj1Gsw8uv4sCMsM5cPjIQh23Ia7H0BE1WYg5n/xkaibwEHQiVa+0V1CavQX9qocD0l+qhtTTGSwGVeoleKAAXVsh0kFPvT5lNtblDAJ8wcYnLN6FGox290+7wVj+UTZhXCGlhn6k2+d4ZBtwphqTSxKHVBwYlccoxWgA1qzX6ex2h8c131otjv6rK24cUNv1hiWMXu9U19HJ2HOsP5Ss+oiCJBbdwfXnPmAerV4+HmBshQDfq8s+p4xfND4QcbrzRK8g5C36juQIDAQAB",
+  "update_url": "https://raw.githubusercontent.com/zoltrons/cleantwitter/main/updates.xml",
   "permissions": [
     "storage",
     "declarativeNetRequest"
