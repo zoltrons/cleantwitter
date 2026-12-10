@@ -148,17 +148,17 @@ html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child::after {
 }
 
 /* Composer submit buttons (home & reply): Twitter Blue */
-html:not([data-ct-accents="0"]) form:has(textarea) button[data-slot="xds-button"].bg-btn-primary {
+html:not([data-ct-accents="0"]) form:not([role="search"]) button[data-slot="xds-button"].bg-btn-primary {
   background-color: #1da1f2;
   color: #ffffff;
 }
 
-html:not([data-ct-accents="0"]) form:has(textarea) button[data-slot="xds-button"].bg-btn-primary:hover:not(:disabled) {
+html:not([data-ct-accents="0"]) form:not([role="search"]) button[data-slot="xds-button"].bg-btn-primary:hover:not(:disabled) {
   background-color: #1a91da;
 }
 
 /* Composer toolbar icons (media, GIF, emoji, quote, more, audience, who can reply): Twitter Blue */
-html:not([data-ct-accents="0"]) form:has(textarea) button:is([data-slot="xds-button"], [data-slot="xds-menu-trigger"]):not(.bg-btn-primary) {
+html:not([data-ct-accents="0"]) form:not([role="search"]) button:is([data-slot="xds-button"], [data-slot="xds-menu-trigger"]):not(.bg-btn-primary) {
   color: #1da1f2 !important;
 }
 
@@ -244,8 +244,8 @@ html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/communit
    leaving a 500px+ empty gap! Collapsing the wrapper to 1px (> 0) forces
    ResizeObserver to shrink the virtualized row cleanly from ~540px down to 1px.
    -------------------------------------------------------------------------- */
-html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has(a[href*="twclid="]),
-html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has([data-icon="icon-promoted-square-fill"]),
+/* Ads are marked by runtime.js (data-ct-ad). A :has() rule here made every DOM change
+   inside any post cost ~10ms of style recalc, so timeline rules use attributes only. */
 html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] {
   height: 1px !important;
   min-height: 0 !important;
@@ -259,8 +259,6 @@ html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] {
   visibility: hidden !important;
 }
 
-html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has(a[href*="twclid="]) > *,
-html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has([data-icon="icon-promoted-square-fill"]) > *,
 html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] > * {
   display: none !important;
 }

@@ -229,14 +229,10 @@ export function buildBlockedLangCss(langs) {
   const selectors = [];
   const childSelectors = [];
   for (const code of clean) {
-    // Match exact lang or regional subtag (e.g., zh matches zh & zh-cn) ONLY on tweet text
-    // Never matches UI buttons like <button lang="en">Show more</button>
+    // runtime.js stamps data-ct-lang (API lang > DOM [lang] > script detection).
+    // No :has() here: it made every DOM change inside a post re-run style matching.
     // Collapse to 1px (not display:none) so TanStack Virtual's ResizeObserver shrinks the row cleanly!
     const group = [
-      `li[data-index] > div[data-href]:has(div[dir="auto"][lang="${code}" i])`,
-      `li[data-index] > div[data-href]:has(div[dir="auto"][lang^="${code}-" i])`,
-      `li[data-index] > div[data-href]:has([data-testid="tweetText"][lang="${code}" i])`,
-      `li[data-index] > div[data-href]:has([data-testid="tweetText"][lang^="${code}-" i])`,
       `li[data-index] > div[data-href][data-ct-lang="${code}"]`,
       `li[data-index] > div[data-href][data-ct-lang^="${code}-"]`,
     ];
@@ -284,8 +280,6 @@ function syncBlockedLangCss() {
 }
 
 function detectScriptLang(wrapper) {
-  // Only run script fallback if the tweet has no explicit div[dir="auto"][lang]
-  if (wrapper.querySelector('div[dir="auto"][lang]')) return null;
   const textEls = wrapper.querySelectorAll('div[dir="auto"]');
   let sample = "";
   for (let i = 0; i < textEls.length; i++) {
@@ -314,12 +308,14 @@ function stampWrapperLanguage(wrapper, tweetId) {
     return;
   }
 
-  if (currentSettings.blockedLangs.length > 0 && !wrapper.hasAttribute("data-ct-lang")) {
-    const detected = detectScriptLang(wrapper);
-    if (detected) {
-      wrapper.setAttribute("data-ct-lang", detected);
-    }
-  }
+  if (currentSettings.blockedLangs.length === 0 || wrapper.hasAttribute("data-ct-lang")) return;
+  // Only post text carries [lang] on a div; UI buttons like <button lang="en"> are ignored
+  const domLang = wrapper
+    .querySelector('[data-testid="tweetText"][lang], div[dir="auto"][lang]')
+    ?.getAttribute("lang")
+    ?.toLowerCase();
+  const lang = domLang || detectScriptLang(wrapper);
+  if (lang) wrapper.setAttribute("data-ct-lang", lang);
 }
 
 /* --------------------------------------------------------------------------

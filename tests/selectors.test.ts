@@ -621,16 +621,14 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
     );
 
     const css = buildBlockedLangCss(["tr", "ja"]);
-    expect(css).toContain('div[dir="auto"][lang="tr" i]');
     expect(css).toContain('[data-ct-lang="ja"]');
+    expect(css).not.toContain(":has("); // :has() made every in-post DOM change re-run style matching
 
     applySettings({ blockedLangs: ["tr", "ja"], dedupeForYou: false });
     processSubtree(win.document.querySelector("main") as unknown as Element);
 
-    // Turkish tweet (Item 6) matches div[dir="auto"][lang="tr"] directly
-    const trMatches = win.document.querySelectorAll(
-      'li[data-index] > div[data-href]:has(div[dir="auto"][lang="tr"])'
-    );
+    // Turkish tweet (Item 6) is stamped from its DOM div[dir="auto"][lang="tr"]
+    const trMatches = win.document.querySelectorAll('li[data-index] > div[data-href][data-ct-lang="tr"]');
     expect(trMatches.length).toBe(1);
     expect(trMatches[0].getAttribute("data-href")).toBe("/BioxcinOfficial/status/2118574970313871395");
 
