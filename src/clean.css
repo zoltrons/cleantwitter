@@ -138,13 +138,18 @@ html:not([data-ct-accents="0"]) #sidebar-compose-post:hover {
 /* Pure-CSS "Post" -> "Tweet" swap (React-safe: leaves text node untouched) */
 html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child {
   font-size: 0;
+  line-height: 0; /* the hidden "Post" line must not take height either */
 }
 
+/* Trim to cap height + baseline so flex/grid centering is optical: system fonts
+   (Segoe UI, SF) carry extra descent space that pushed "Tweet" ~2px up */
 html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child::after {
   content: "Tweet";
+  display: block;
   font-size: 16px;
   font-weight: 700;
   line-height: 20px;
+  text-box: trim-both cap alphabetic;
 }
 
 /* Composer submit buttons (home & reply): Twitter Blue */
@@ -165,13 +170,16 @@ html:not([data-ct-accents="0"]) form:not([role="search"]) button:is([data-slot="
 /* Home composer "Post" -> "Tweet" (scoped strictly so "Reply" stays "Reply") */
 html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span {
   font-size: 0;
+  line-height: 0;
 }
 
 html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span::after {
   content: "Tweet";
+  display: block;
   font-size: 15px;
   font-weight: 700;
   line-height: 20px;
+  text-box: trim-both cap alphabetic;
 }
 
 /* Active left navigation link & hover turn Twitter Blue */

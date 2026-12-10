@@ -2,7 +2,7 @@
 ! Description: Blocks X telemetry, trackers and tracking parameters; hides ads, Grok, Premium and view counts; restores the 2018-2020 Twitter look.
 ! Homepage: https://github.com/zoltrons/cleantwitter
 ! Expires: 4 days
-! Version: 1.3.1
+! Version: 1.3.2
 ! License: MIT
 
 ! ============================================================================
