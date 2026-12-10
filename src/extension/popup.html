@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CleanTwitter</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="ct-header">
+      <div class="ct-brand">
+        <svg class="ct-bird" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M23.643 4.937c-.835.37-1.732.62-2.675.733a4.67 4.67 0 0 0 2.048-2.578 9.3 9.3 0 0 1-2.958 1.13 4.66 4.66 0 0 0-7.938 4.25 13.229 13.229 0 0 1-9.602-4.868c-.4.69-.63 1.49-.63 2.342A4.66 4.66 0 0 0 3.96 9.824a4.647 4.647 0 0 1-2.11-.583v.06a4.66 4.66 0 0 0 3.737 4.568 4.692 4.692 0 0 1-2.104.08 4.661 4.661 0 0 0 4.352 3.234 9.348 9.348 0 0 1-5.786 1.995c-.376 0-.747-.022-1.112-.065a13.175 13.175 0 0 0 7.14 2.093c8.57 0 13.255-7.098 13.255-13.254 0-.2-.005-.402-.014-.602a9.47 9.47 0 0 0 2.323-2.41z"
+          />
+        </svg>
+        <div>
+          <h1>CleanTwitter</h1>
+          <p class="ct-sub">2018–2020 Classic • Privacy Shield</p>
+        </div>
+      </div>
+      <button type="button" id="reset-btn" class="ct-reset" title="Restore defaults">
+        Reset
+      </button>
+    </header>
+
+    <main class="ct-body">
+      <section class="ct-group">
+        <h2>Theme</h2>
+        <div class="ct-segmented" role="radiogroup" aria-label="Theme">
+          <label class="ct-seg">
+            <input type="radio" name="theme" value="dim" />
+            <span>Dim</span>
+          </label>
+          <label class="ct-seg">
+            <input type="radio" name="theme" value="lights-out" />
+            <span>Lights Out</span>
+          </label>
+          <label class="ct-seg">
+            <input type="radio" name="theme" value="native" />
+            <span>Native</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="ct-group">
+        <h2>Privacy &amp; Links</h2>
+        <label class="ct-row">
+          <span>Strict Privacy Shield (Block Telemetry &amp; Trackers)</span>
+          <input type="checkbox" switch data-key="strictPrivacy" />
+        </label>
+        <label class="ct-row">
+          <span>Replace t.co Links with Original URLs</span>
+          <input type="checkbox" switch data-key="unshortenTco" />
+        </label>
+        <label class="ct-row">
+          <span>Quick Clean Copy Link Button (No Tracking)</span>
+          <input type="checkbox" switch data-key="quickCopy" />
+        </label>
+      </section>
+
+      <section class="ct-group">
+        <h2>For You &amp; Timeline</h2>
+        <label class="ct-row">
+          <span>Block Auto-Refresh (Keep Current Feed)</span>
+          <input type="checkbox" switch data-key="blockAutoRefresh" />
+        </label>
+        <label class="ct-row">
+          <span>Prevent "For You" Repeats (Deduplicate Seen)</span>
+          <input type="checkbox" switch data-key="dedupeForYou" />
+        </label>
+        <div class="ct-subrow">
+          <span class="ct-meta" id="seen-count-label">Seen memory active on For You</span>
+          <button type="button" id="clear-seen-btn" class="ct-mini-btn">Clear Seen</button>
+        </div>
+        <label class="ct-row">
+          <span>Hide "For You" Tab (Following Only)</span>
+          <input type="checkbox" switch data-key="hideForYou" />
+        </label>
+      </section>
+
+      <section class="ct-group">
+        <div class="ct-group-head">
+          <h2>Block Languages <span id="lang-count" class="ct-badge" hidden>0</span></h2>
+          <button type="button" id="clear-langs-btn" class="ct-mini-btn" hidden>Clear</button>
+        </div>
+        <div id="lang-chips" class="ct-chips" role="group" aria-label="Blocked languages"></div>
+        <div class="ct-lang-input-row">
+          <input
+            type="text"
+            id="custom-langs"
+            class="ct-input"
+            placeholder="Extra ISO codes (e.g. it, nl, uk, he)"
+            autocomplete="off"
+            spellcheck="false"
+            aria-label="Additional blocked language codes"
+          />
+        </div>
+      </section>
+
+      <section class="ct-group">
+        <h2>2018–2020 Soul</h2>
+        <label class="ct-row">
+          <span>Twitter Bird Logo &amp; Title</span>
+          <input type="checkbox" switch data-key="classicBird" />
+        </label>
+        <label class="ct-row">
+          <span>Twitter Blue, Tweet Button &amp; Round Avatars</span>
+          <input type="checkbox" switch data-key="classicAccents" />
+        </label>
+        <label class="ct-row">
+          <span>Classic System Font (No Chirp)</span>
+          <input type="checkbox" switch data-key="classicFont" />
+        </label>
+      </section>
+
+      <section class="ct-group">
+        <h2>Clutter &amp; Noise</h2>
+        <label class="ct-row">
+          <span>Remove Grok AI Everywhere</span>
+          <input type="checkbox" switch data-key="hideGrok" />
+        </label>
+        <label class="ct-row">
+          <span>Remove Premium &amp; Creator Studio</span>
+          <input type="checkbox" switch data-key="hidePremium" />
+        </label>
+        <label class="ct-row">
+          <span>Clean Left Nav (Calls, History, Articles)</span>
+          <input type="checkbox" switch data-key="cleanNav" />
+        </label>
+        <label class="ct-row">
+          <span>Hide Promoted Ads &amp; Trends</span>
+          <input type="checkbox" switch data-key="hideAds" />
+        </label>
+        <label class="ct-row">
+          <span>Hide View Counts / Analytics</span>
+          <input type="checkbox" switch data-key="hideViews" />
+        </label>
+        <label class="ct-row">
+          <span>Hide Paid Blue Checkmarks</span>
+          <input type="checkbox" switch data-key="hidePaidChecks" />
+        </label>
+        <label class="ct-row">
+          <span>Hide All Verification Badges</span>
+          <input type="checkbox" switch data-key="hideAllChecks" />
+        </label>
+        <label class="ct-row">
+          <span>Hide Bottom Floating Dock</span>
+          <input type="checkbox" switch data-key="hideDock" />
+        </label>
+        <label class="ct-row">
+          <span>Hide Bookmark Icon in Tweet Bar</span>
+          <input type="checkbox" switch data-key="hideBookmarksBtn" />
+        </label>
+      </section>
+
+      <section class="ct-group">
+        <h2>Right Sidebar</h2>
+        <label class="ct-row">
+          <span>Hide AI "Today's News"</span>
+          <input type="checkbox" switch data-key="hideNews" />
+        </label>
+        <label class="ct-row">
+          <span>Hide Trends ("What's happening")</span>
+          <input type="checkbox" switch data-key="hideTrends" />
+        </label>
+        <label class="ct-row">
+          <span>Hide "Who to follow"</span>
+          <input type="checkbox" switch data-key="hideWhoToFollow" />
+        </label>
+        <label class="ct-row">
+          <span>Hide Footer Links</span>
+          <input type="checkbox" switch data-key="hideFooter" />
+        </label>
+        <label class="ct-row">
+          <span>Zen Mode (Hide Entire Sidebar &amp; Center)</span>
+          <input type="checkbox" switch data-key="zenMode" />
+        </label>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

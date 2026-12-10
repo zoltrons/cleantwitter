@@ -1,0 +1,437 @@
+/* ==========================================================================
+   CleanTwitter — 2018-2020 Classic Twitter Engine (2026 XDS DOM)
+   100% Pure CSS core: zero MutationObserver, zero scroll listeners, 0ms INP.
+   Default-ON rules use :not([data-ct-*="0"]) for zero-FOUC at document_start.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. 2018-2020 "DIM" DARK THEME (#15202B) & CLASSIC PALETTE
+   -------------------------------------------------------------------------- */
+html[data-theme="dark"]:not([data-ct-theme="native"]):not([data-ct-theme="lights-out"]),
+html[data-theme="dark"]:not([data-ct-theme="native"]):not([data-ct-theme="lights-out"]) [data-theme="dark"] {
+  --x-bg-primary: #15202b;
+  --x-bg-secondary: #192734;
+  --x-bg-tertiary: #22303c;
+  --x-bg-modal: #15202b;
+  --x-bg-inputs: #253341;
+
+  --x-fg-primary: #ffffff;
+  --x-fg-secondary: #8899a6;
+  --x-fg-tertiary: #6e7f8d;
+  --x-fg-alpha-06: #38444d;
+
+  --x-border-normal: #38444d;
+  --x-border-divider: #38444d;
+
+  --x-blue-500: #1da1f2;
+  --x-blue-600: #1a91da;
+  --x-blue-700: #1681c2;
+  --x-fg-brand: #1da1f2;
+  --x-btn-brand: #1da1f2;
+  --x-btn-brand-hover: #1a91da;
+  --x-btn-brand-pressed: #1681c2;
+
+  --x-green-500: #17bf63;
+  --x-magenta-500: #e0245e;
+
+  --x-hover-faint: rgba(255, 255, 255, 0.03);
+  --x-hover-subtle: rgba(29, 161, 242, 0.1);
+  --x-btn-ghost-hover: rgba(29, 161, 242, 0.1);
+  --x-btn-ghost-pressed: rgba(29, 161, 242, 0.2);
+
+  background-color: #15202b;
+}
+
+html[data-theme="dark"]:not([data-ct-theme="native"]):not([data-ct-theme="lights-out"]) body {
+  background-color: #15202b;
+  color: #ffffff;
+}
+
+/* Dim theme sidebar cards: flat #192734 without modern gradient glare */
+html[data-theme="dark"]:not([data-ct-theme="native"]):not([data-ct-theme="lights-out"]) aside section {
+  background-color: #192734;
+  background-image: none;
+  border-color: #38444d;
+}
+
+/* Lights-Out theme with classic 2018-2020 accents */
+html[data-theme="dark"][data-ct-theme="lights-out"],
+html[data-theme="dark"][data-ct-theme="lights-out"] [data-theme="dark"] {
+  --x-blue-500: #1da1f2;
+  --x-blue-600: #1a91da;
+  --x-blue-700: #1681c2;
+  --x-fg-brand: #1da1f2;
+  --x-btn-brand: #1da1f2;
+  --x-green-500: #17bf63;
+  --x-magenta-500: #e0245e;
+  --x-border-normal: #2f3336;
+  --x-border-divider: #2f3336;
+}
+
+/* Light theme classic 2018-2020 accents */
+html[data-theme="light"]:not([data-ct-theme="native"]) {
+  --x-blue-500: #1da1f2;
+  --x-blue-600: #1a91da;
+  --x-blue-700: #1681c2;
+  --x-fg-brand: #1da1f2;
+  --x-btn-brand: #1da1f2;
+  --x-green-500: #17bf63;
+  --x-magenta-500: #e0245e;
+  --x-bg-secondary: #f5f8fa;
+  --x-bg-inputs: #e6ecf0;
+  --x-fg-secondary: #657786;
+  --x-border-normal: #e6ecf0;
+  --x-border-divider: #e6ecf0;
+  --x-btn-ghost-hover: rgba(29, 161, 242, 0.1);
+}
+
+/* --------------------------------------------------------------------------
+   2. CLASSIC 2018-2020 SYSTEM TYPOGRAPHY (NO TWITTER CHIRP)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-font="0"]) {
+  --x-font-brand: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial;
+}
+
+html:not([data-ct-font="0"]) body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* --------------------------------------------------------------------------
+   3. CLASSIC TWITTER BLUE BIRD LOGO (PURE CSS, ZERO SVG MUTATION)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-bird="0"]) a:has(> svg[data-icon="icon-logo-x"]) {
+  position: relative;
+  color: #1da1f2;
+}
+
+html:not([data-ct-bird="0"]) a:has(> svg[data-icon="icon-logo-x"]) > svg[data-icon="icon-logo-x"] {
+  opacity: 0;
+}
+
+html:not([data-ct-bird="0"]) a:has(> svg[data-icon="icon-logo-x"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 30px;
+  height: 30px;
+  background-color: #1da1f2;
+  pointer-events: none;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M23.643 4.937c-.835.37-1.732.62-2.675.733a4.67 4.67 0 0 0 2.048-2.578 9.3 9.3 0 0 1-2.958 1.13 4.66 4.66 0 0 0-7.938 4.25 13.229 13.229 0 0 1-9.602-4.868c-.4.69-.63 1.49-.63 2.342A4.66 4.66 0 0 0 3.96 9.824a4.647 4.647 0 0 1-2.11-.583v.06a4.66 4.66 0 0 0 3.737 4.568 4.692 4.692 0 0 1-2.104.08 4.661 4.661 0 0 0 4.352 3.234 9.348 9.348 0 0 1-5.786 1.995c-.376 0-.747-.022-1.112-.065a13.175 13.175 0 0 0 7.14 2.093c8.57 0 13.255-7.098 13.255-13.254 0-.2-.005-.402-.014-.602a9.47 9.47 0 0 0 2.323-2.41z'/%3E%3C/svg%3E") center / contain no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M23.643 4.937c-.835.37-1.732.62-2.675.733a4.67 4.67 0 0 0 2.048-2.578 9.3 9.3 0 0 1-2.958 1.13 4.66 4.66 0 0 0-7.938 4.25 13.229 13.229 0 0 1-9.602-4.868c-.4.69-.63 1.49-.63 2.342A4.66 4.66 0 0 0 3.96 9.824a4.647 4.647 0 0 1-2.11-.583v.06a4.66 4.66 0 0 0 3.737 4.568 4.692 4.692 0 0 1-2.104.08 4.661 4.661 0 0 0 4.352 3.234 9.348 9.348 0 0 1-5.786 1.995c-.376 0-.747-.022-1.112-.065a13.175 13.175 0 0 0 7.14 2.093c8.57 0 13.255-7.098 13.255-13.254 0-.2-.005-.402-.014-.602a9.47 9.47 0 0 0 2.323-2.41z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* --------------------------------------------------------------------------
+   4. CLASSIC TWITTER BLUE ACCENTS, "TWEET" BUTTONS & CIRCULAR AVATARS
+   -------------------------------------------------------------------------- */
+html:not([data-ct-accents="0"]) #sidebar-compose-post {
+  background-color: #1da1f2;
+  color: #ffffff;
+  box-shadow: rgba(0, 0, 0, 0.12) 0 4px 12px;
+}
+
+html:not([data-ct-accents="0"]) #sidebar-compose-post:hover {
+  background-color: #1a91da;
+}
+
+/* Pure-CSS "Post" -> "Tweet" swap (React-safe: leaves text node untouched) */
+html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child {
+  font-size: 0;
+}
+
+html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child::after {
+  content: "Tweet";
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+/* Composer submit buttons (home & reply): Twitter Blue */
+html:not([data-ct-accents="0"]) form:has(textarea) button[data-slot="xds-button"].bg-btn-primary {
+  background-color: #1da1f2;
+  color: #ffffff;
+}
+
+html:not([data-ct-accents="0"]) form:has(textarea) button[data-slot="xds-button"].bg-btn-primary:hover:not(:disabled) {
+  background-color: #1a91da;
+}
+
+/* Home composer "Post" -> "Tweet" (scoped strictly so "Reply" stays "Reply") */
+html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span {
+  font-size: 0;
+}
+
+html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span::after {
+  content: "Tweet";
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 20px;
+}
+
+/* Active left navigation link & hover turn Twitter Blue */
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[aria-current="page"],
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[data-status="active"] {
+  color: #1da1f2;
+}
+
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[aria-current="page"] [data-label],
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[data-status="active"] [data-label] {
+  color: #1da1f2;
+}
+
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a:hover,
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] button:hover {
+  color: #1da1f2;
+}
+
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a:hover [data-label],
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] button:hover [data-label] {
+  color: #1da1f2;
+}
+
+/* Active timeline tab underline in Twitter Blue */
+html:not([data-ct-accents="0"]) [data-tab-underline="true"] {
+  background-color: #1da1f2;
+}
+
+/* Restore 2018-2020 circular avatars for all accounts (no corporate squares) */
+html:not([data-ct-accents="0"]) .x-avatar {
+  border-radius: 9999px;
+}
+
+/* --------------------------------------------------------------------------
+   5. GROK AI PURGE (Nav, Dock, Explain Post, Composer Image Gen)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-no-grok="0"]) nav[aria-label="Primary"] a[href*="/i/grok"],
+html:not([data-ct-no-grok="0"]) [data-slot="xds-dock-window"]:has([data-icon="icon-logo-grok"]),
+html:not([data-ct-no-grok="0"]) article span:has(> button [data-icon="icon-logo-grok"]),
+html:not([data-ct-no-grok="0"]) article button:has([data-icon="icon-logo-grok"]),
+html:not([data-ct-no-grok="0"]) [data-truncated-item]:has([data-icon="icon-logo-grok"]) {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   6. PREMIUM & MONETIZATION PURGE
+   -------------------------------------------------------------------------- */
+html:not([data-ct-no-premium="0"]) nav[aria-label="Primary"] a[href*="/i/premium_sign_up"],
+html:not([data-ct-no-premium="0"]) nav[aria-label="Primary"] a[data-testid="premium-signup-tab"],
+html:not([data-ct-no-premium="0"]) nav[aria-label="Primary"] a[href*="/i/jf/creators/studio"],
+html:not([data-ct-no-premium="0"]) aside section:has(a[href*="/i/premium_sign_up"]) {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   7. CLEAN 2018-2020 LEFT NAVIGATION (Remove Calls, Follow, History, Articles)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/calls"],
+html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/connect_people"],
+html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/history"],
+html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/compose/articles"],
+html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/verified-orgs"],
+html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/communitynotes"] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   8. PROMOTED ADS & SPONSORED TRENDS
+   CRITICAL: TanStack Virtual's measureElement ignores height === 0 (display:none),
+   leaving a 500px+ empty gap! Collapsing the wrapper to 1px (> 0) forces
+   ResizeObserver to shrink the virtualized row cleanly from ~540px down to 1px.
+   -------------------------------------------------------------------------- */
+html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has(a[href*="twclid="]),
+html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has([data-icon="icon-promoted-square-fill"]),
+html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] {
+  height: 1px !important;
+  min-height: 0 !important;
+  max-height: 1px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+
+html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has(a[href*="twclid="]) > *,
+html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href]:has([data-icon="icon-promoted-square-fill"]) > *,
+html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] > * {
+  display: none !important;
+}
+
+html:not([data-ct-no-ads="0"]) aside li:has([data-icon="icon-promoted-square-fill"]),
+html:not([data-ct-no-ads="0"]) aside li:has(a[href*="promoted_trend_click"]) {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   9. OPTIONAL: HIDE ALGORITHMIC "FOR YOU" TAB (Opt-in; visible by default)
+   -------------------------------------------------------------------------- */
+html[data-ct-no-foryou="1"] button[role="tab"][data-pinned-timeline="for-you"] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   9b. FOR YOU DEDUPLICATION (Virtualizer-safe 1px collapse — zero 540px gaps)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-dedupe-foryou="0"]) li[data-index] > div[data-href][data-ct-deduped="1"] {
+  height: 1px !important;
+  min-height: 0 !important;
+  max-height: 1px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+
+html:not([data-ct-dedupe-foryou="0"]) li[data-index] > div[data-href][data-ct-deduped="1"] > * {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   9c. QUICK CLEAN COPY LINK BUTTON (Zero-tracking 1-click tweet link copy)
+   -------------------------------------------------------------------------- */
+html[data-ct-quick-copy="0"] .ct-copy-btn {
+  display: none !important;
+}
+
+.ct-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: var(--x-fg-secondary, #8899a6);
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.ct-copy-btn:hover {
+  color: var(--x-fg-brand, #1da1f2);
+}
+
+.ct-copy-btn[data-copied="1"] {
+  color: var(--x-green-500, #17bf63);
+}
+
+.ct-copy-btn:focus-visible {
+  outline: 2px solid var(--x-fg-brand, #1da1f2);
+  outline-offset: -2px;
+  border-radius: 9999px;
+}
+
+.ct-copy-btn .ct-copy-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  transition: background-color 0.15s ease;
+}
+
+.ct-copy-btn:hover .ct-copy-pill {
+  background-color: rgba(29, 161, 242, 0.1);
+}
+
+.ct-copy-btn[data-copied="1"] .ct-copy-pill {
+  background-color: rgba(23, 191, 99, 0.14);
+}
+
+.ct-copy-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+/* --------------------------------------------------------------------------
+   10. HIDE VIEW COUNTS / ANALYTICS ICON IN TWEET ACTION BAR
+   -------------------------------------------------------------------------- */
+html:not([data-ct-no-views="0"]) article div:has(> a[href$="/analytics"]),
+html:not([data-ct-no-views="0"]) article a[href$="/analytics"] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   11. VERIFICATION CHECKMARKS (Hide Paid X Premium Spam; Keep Biz/Gov)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-no-paid-checks="0"]) span[role="button"]:has(use[href="#icon-verified-premium-color"]) {
+  display: none !important;
+}
+
+/* Optional: hide ALL checkmarks (Premium + Business + Government) */
+html[data-ct-no-all-checks="1"] span[role="button"]:has(use[href^="#icon-verified-"]) {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   12. FLOATING BOTTOM-RIGHT DOCK (Chat / Grok Popups)
+   -------------------------------------------------------------------------- */
+html:not([data-ct-no-dock="0"]) [data-slot="xds-dock"] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   13. RIGHT SIDEBAR DISTRACTION REMOVAL
+   -------------------------------------------------------------------------- */
+/* AI "Today's News" card */
+html:not([data-ct-no-news="0"]) aside section:has(a[href*="/i/trending/"]) {
+  display: none !important;
+}
+
+/* "What's happening" / Trends card */
+html:not([data-ct-no-trends="0"]) aside section:has(a[href*="vertical=trends"]) {
+  display: none !important;
+}
+
+/* "Who to follow" card */
+html:not([data-ct-no-wtf="0"]) aside section:has(a[href*="/i/connect_people"]) {
+  display: none !important;
+}
+
+/* Legal footer links */
+html:not([data-ct-no-footer="0"]) aside nav:has(a[href*="/tos"]),
+html:not([data-ct-no-footer="0"]) aside nav[aria-label="Footer"] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   14. OPTIONAL: HIDE BOOKMARK BUTTON IN ACTION BAR (Pure 2018-2020 4-Icon Row)
+   -------------------------------------------------------------------------- */
+html[data-ct-no-bookmark="1"] article [data-engagement-action="bookmark"] {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
+   15. OPTIONAL: ZEN MODE (Hide Entire Right Sidebar & Center 600px Feed)
+   -------------------------------------------------------------------------- */
+html[data-ct-zen="1"] aside {
+  display: none !important;
+}
+
+html[data-ct-zen="1"] body > div > div > div:has(> main):has(> aside) {
+  grid-template-columns: minmax(0, var(--x-main-column-width, 600px)) !important;
+  justify-content: center;
+}
+
+html[data-ct-zen="1"] body > div > div:has(main) {
+  grid-template-columns: auto minmax(0, var(--x-main-column-width, 600px)) !important;
+  justify-content: center;
+}
+
+/* --------------------------------------------------------------------------
+   16. RENDERING PERFORMANCE CONTAINMENT
+   -------------------------------------------------------------------------- */
+aside section {
+  contain: layout style;
+}
+
+article {
+  contain: style;
+}

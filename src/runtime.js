@@ -1,0 +1,1133 @@
+/* ==========================================================================
+   CleanTwitter High-Performance Runtime
+   - Pure CSS core via <html data-ct-*> flags at document_start (0ms FOUC)
+   - Single rAF-batched MutationObserver scoped to <main> (no scroll listeners)
+   - Classic Twitter Bird favicon + "Twitter" title
+   - For You deduplication (passive IntersectionObserver + localStorage LRU)
+   - t.co link unshortening (GraphQL passive tap + DOM title + tracking scrub)
+   - 1-click Quick Clean Copy action button on every tweet
+   - Dynamic Language Blocking (CSS rules + GraphQL lang + script fallback)
+   ========================================================================== */
+
+import {
+  DEFAULTS,
+  FLAG_ATTR_MAP,
+  SEEN_STORAGE_KEY,
+  STORAGE_KEY,
+  canonicalTweetUrl,
+  cleanTrackingUrl,
+  normalizeBlockedLangs,
+} from "./config.js";
+
+const BIRD_FAVICON =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+      '<path fill="#1DA1F2" d="M23.643 4.937c-.835.37-1.732.62-2.675.733a4.67 4.67 0 0 0 2.048-2.578 9.3 9.3 0 0 1-2.958 1.13 4.66 4.66 0 0 0-7.938 4.25 13.229 13.229 0 0 1-9.602-4.868c-.4.69-.63 1.49-.63 2.342A4.66 4.66 0 0 0 3.96 9.824a4.647 4.647 0 0 1-2.11-.583v.06a4.66 4.66 0 0 0 3.737 4.568 4.692 4.692 0 0 1-2.104.08 4.661 4.661 0 0 0 4.352 3.234 9.348 9.348 0 0 1-5.786 1.995c-.376 0-.747-.022-1.112-.065a13.175 13.175 0 0 0 7.14 2.093c8.57 0 13.255-7.098 13.255-13.254 0-.2-.005-.402-.014-.602a9.47 9.47 0 0 0 2.323-2.41z"/>' +
+      "</svg>"
+  );
+
+const COPY_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>' +
+  '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>' +
+  "</svg>";
+
+const CHECK_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<polyline points="20 6 9 17 4 12"/>' +
+  "</svg>";
+
+const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
+const STATUS_ID_RE = /\/status\/(\d+)/;
+const UNTRUNCATED_URL_RE = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s…]+)?$/i;
+const MAX_SEEN_IDS = 5000;
+const SEEN_TTL_SEC = 48 * 60 * 60; // 48 hours
+const SEEN_DWELL_MS = 1500; // Must stay visible >= 1.5s to count as genuinely read
+const MIN_VISIBLE_FORYOU_FLOOR = 3; // Never starve live For You feed below 3 posts
+const MAX_META_CACHE = 4000;
+
+// Unmistakable non-Latin script detectors for auto-translated tweets whose DOM lacks [lang]
+const SCRIPT_DETECTORS = [
+  ["ja", /[\u3040-\u309F\u30A0-\u30FF]/],
+  ["ko", /[\uAC00-\uD7AF]/],
+  ["ar", /[\u0600-\u06FF]/],
+  ["hi", /[\u0900-\u097F]/],
+  ["ru", /[\u0400-\u04FF]/],
+  ["he", /[\u0590-\u05FF]/],
+  ["th", /[\u0E00-\u0E7F]/],
+  ["el", /[\u0370-\u03FF]/],
+  ["zh", /[\u4E00-\u9FFF]/],
+];
+
+let currentSettings = { ...DEFAULTS, blockedLangs: [] };
+let titleObserver = null;
+let origFaviconHref = null;
+let domObserver = null;
+let domObserverTarget = null;
+let seenIntersectionObserver = null;
+let rafPending = false;
+const pendingNodes = new Set();
+
+// Passive metadata caches fed by page-hook.js
+const tcoMap = new Map();
+const tweetLangMap = new Map();
+const inflightTco = new Set();
+let asyncTcoResolver = null;
+
+// For You deduplication state
+let seenStore = new Map(); // tweetId -> unix timestamp (seconds)
+let previouslySeen = new Set(); // frozen snapshot from PRIOR page load ONLY (never wipes active session)
+const dwellTimers = new Map(); // tweetId -> timeout handle
+let seenDirty = false;
+let seenFlushTimer = null;
+let wasForYouActive = false;
+
+function boundedMapSet(map, key, value, max = MAX_META_CACHE) {
+  if (map.size >= max && !map.has(key)) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+  }
+  map.set(key, value);
+}
+
+/* --------------------------------------------------------------------------
+   SETTINGS APPLICATION & PURE CSS FLAGS
+   -------------------------------------------------------------------------- */
+export function applySettings(settings) {
+  const prevBlocked = currentSettings.blockedLangs || [];
+  const nextBlocked = normalizeBlockedLangs(settings?.blockedLangs ?? currentSettings.blockedLangs);
+  currentSettings = { ...DEFAULTS, ...settings, blockedLangs: nextBlocked };
+
+  const root = document.documentElement;
+  if (!root) return;
+
+  root.setAttribute("data-ct-theme", currentSettings.theme || "dim");
+  for (const [key, attr] of Object.entries(FLAG_ATTR_MAP)) {
+    root.setAttribute(attr, currentSettings[key] ? "1" : "0");
+  }
+
+  syncBranding();
+  syncBlockedLangCss();
+
+  if (currentSettings.hideForYou) {
+    scheduleFollowingSwitch();
+  }
+
+  if (document.body) {
+    // Re-sync live DOM features when toggled in popup
+    if (!currentSettings.unshortenTco) {
+      restoreOriginalTcoLinks();
+    }
+    if (
+      prevBlocked.join(",") !== nextBlocked.join(",") ||
+      currentSettings.unshortenTco ||
+      currentSettings.quickCopy ||
+      currentSettings.dedupeForYou
+    ) {
+      processSubtree(document.querySelector("main") || document.body);
+    }
+    if (!currentSettings.dedupeForYou) {
+      clearLiveDedupeMarks();
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   1. CLASSIC TWITTER BIRD FAVICON & TITLE
+   -------------------------------------------------------------------------- */
+function syncBranding() {
+  if (currentSettings.classicBird) {
+    applyFavicon(BIRD_FAVICON);
+    fixTitle();
+    attachTitleObserver();
+  } else {
+    if (titleObserver) {
+      titleObserver.disconnect();
+      titleObserver = null;
+    }
+    if (origFaviconHref) {
+      applyFavicon(origFaviconHref);
+    }
+  }
+}
+
+function applyFavicon(href) {
+  if (!document.head) return;
+  let link = document.querySelector('link[rel~="icon"]');
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "icon";
+    document.head.appendChild(link);
+  }
+  if (!origFaviconHref && link.href && link.href !== BIRD_FAVICON) {
+    origFaviconHref = link.href;
+  }
+  if (link.href !== href) {
+    link.href = href;
+  }
+}
+
+function fixTitle() {
+  if (!currentSettings.classicBird) return;
+  const t = document.title;
+  if (!t) return;
+  if (t === "X") {
+    document.title = "Twitter";
+  } else if (t.endsWith(" / X")) {
+    document.title = t.slice(0, -4) + " / Twitter";
+  }
+}
+
+function attachTitleObserver() {
+  if (titleObserver) return;
+  const titleEl = document.querySelector("title");
+  if (!titleEl) return;
+  titleObserver = new MutationObserver(() => fixTitle());
+  titleObserver.observe(titleEl, { childList: true });
+}
+
+/* --------------------------------------------------------------------------
+   2. OPTIONAL CHRONOLOGICAL AUTO-SWITCH (Only when hideForYou === true)
+   -------------------------------------------------------------------------- */
+let followingAttempts = 0;
+let followingTimer = null;
+
+function scheduleFollowingSwitch() {
+  if (location.pathname !== "/home" && location.pathname !== "/") return;
+  followingAttempts = 0;
+  clearTimeout(followingTimer);
+  trySwitchToFollowing();
+}
+
+function trySwitchToFollowing() {
+  if (!currentSettings.hideForYou) return;
+  if (location.pathname !== "/home" && location.pathname !== "/") return;
+
+  const forYou = document.querySelector('button[role="tab"][data-pinned-timeline="for-you"]');
+  const following = document.querySelector('button[role="tab"][data-pinned-timeline="following"]');
+
+  if (forYou && following) {
+    if (forYou.getAttribute("aria-selected") === "true") {
+      following.click();
+    }
+    return;
+  }
+
+  if (followingAttempts < 6) {
+    followingAttempts += 1;
+    followingTimer = setTimeout(trySwitchToFollowing, 100 * followingAttempts);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. LANGUAGE BLOCKING (Dynamic CSS + GraphQL Lang + Script Fallback)
+   -------------------------------------------------------------------------- */
+export function buildBlockedLangCss(langs) {
+  const clean = normalizeBlockedLangs(langs);
+  if (clean.length === 0) return "";
+  const selectors = [];
+  const childSelectors = [];
+  for (const code of clean) {
+    // Match exact lang or regional subtag (e.g., zh matches zh & zh-cn) ONLY on tweet text
+    // Never matches UI buttons like <button lang="en">Show more</button>
+    // Collapse to 1px (not display:none) so TanStack Virtual's ResizeObserver shrinks the row cleanly!
+    const group = [
+      `li[data-index] > div[data-href]:has(div[dir="auto"][lang="${code}" i])`,
+      `li[data-index] > div[data-href]:has(div[dir="auto"][lang^="${code}-" i])`,
+      `li[data-index] > div[data-href]:has([data-testid="tweetText"][lang="${code}" i])`,
+      `li[data-index] > div[data-href]:has([data-testid="tweetText"][lang^="${code}-" i])`,
+      `li[data-index] > div[data-href][data-ct-lang="${code}"]`,
+      `li[data-index] > div[data-href][data-ct-lang^="${code}-"]`,
+    ];
+    for (const sel of group) {
+      selectors.push(sel);
+      childSelectors.push(`${sel} > *`);
+    }
+  }
+  return (
+    `${selectors.join(",\n")} {\n` +
+    `  height: 1px !important;\n` +
+    `  min-height: 0 !important;\n` +
+    `  max-height: 1px !important;\n` +
+    `  padding: 0 !important;\n` +
+    `  margin: 0 !important;\n` +
+    `  border: 0 !important;\n` +
+    `  overflow: hidden !important;\n` +
+    `  opacity: 0 !important;\n` +
+    `  pointer-events: none !important;\n` +
+    `  visibility: hidden !important;\n` +
+    `}\n` +
+    `${childSelectors.join(",\n")} {\n` +
+    `  display: none !important;\n` +
+    `}\n`
+  );
+}
+
+function syncBlockedLangCss() {
+  const root = document.head || document.documentElement;
+  if (!root) return;
+  let styleEl = document.getElementById("cleantwitter-lang-css");
+  const css = buildBlockedLangCss(currentSettings.blockedLangs);
+  if (!css) {
+    if (styleEl) styleEl.textContent = "";
+    return;
+  }
+  if (!styleEl) {
+    styleEl = document.createElement("style");
+    styleEl.id = "cleantwitter-lang-css";
+    root.appendChild(styleEl);
+  }
+  if (styleEl.textContent !== css) {
+    styleEl.textContent = css;
+  }
+}
+
+function detectScriptLang(wrapper) {
+  // Only run script fallback if the tweet has no explicit div[dir="auto"][lang]
+  if (wrapper.querySelector('div[dir="auto"][lang]')) return null;
+  const textEls = wrapper.querySelectorAll('div[dir="auto"]');
+  let sample = "";
+  for (let i = 0; i < textEls.length; i++) {
+    const t = textEls[i].textContent;
+    if (t && t.length > sample.length) sample = t;
+  }
+  if (!sample) return null;
+  for (let i = 0; i < SCRIPT_DETECTORS.length; i++) {
+    const [code, re] = SCRIPT_DETECTORS[i];
+    if (re.test(sample)) return code;
+  }
+  return null;
+}
+
+function stampWrapperLanguage(wrapper, tweetId) {
+  if (!wrapper || !tweetId) return;
+  // Never hide the focused tweet on its own status detail page
+  const dataHref = wrapper.getAttribute("data-href");
+  if (dataHref && dataHref === location.pathname) return;
+
+  const apiLang = tweetLangMap.get(tweetId);
+  if (apiLang) {
+    if (wrapper.getAttribute("data-ct-lang") !== apiLang) {
+      wrapper.setAttribute("data-ct-lang", apiLang);
+    }
+    return;
+  }
+
+  if (currentSettings.blockedLangs.length > 0 && !wrapper.hasAttribute("data-ct-lang")) {
+    const detected = detectScriptLang(wrapper);
+    if (detected) {
+      wrapper.setAttribute("data-ct-lang", detected);
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3b. DOM AD DETECTION (fallback for ads the network filter missed)
+   2026 XDS ads have no "Promoted" label: they are the only fully-rendered posts
+   without a timestamp permalink to themselves, and their cards carry `twclid`.
+   -------------------------------------------------------------------------- */
+export function isAdWrapper(wrapper, tweetId) {
+  if (!wrapper || !tweetId) return false;
+  if (wrapper.querySelector('a[href*="twclid="], [data-icon="icon-promoted-square-fill"]')) return true;
+  const article = wrapper.querySelector("article");
+  // Only judge once the action bar exists, so half-rendered posts are never collapsed
+  if (!article || !article.querySelector("[data-engagement-action]")) return false;
+  const links = article.querySelectorAll('a[href*="/status/"]');
+  for (let i = 0; i < links.length; i++) {
+    const href = links[i].getAttribute("href") || "";
+    const q = href.search(/[?#]/);
+    if ((q < 0 ? href : href.slice(0, q)).endsWith(`/status/${tweetId}`)) return false;
+  }
+  return true;
+}
+
+function stampAd(wrapper, tweetId) {
+  if (!currentSettings.hideAds) return;
+  // Never hide the post on its own detail page
+  if (wrapper.getAttribute("data-href") === location.pathname) return;
+  // The mark stores the post id so a recycled wrapper showing another post gets re-checked
+  const mark = wrapper.getAttribute("data-ct-ad");
+  if (mark === tweetId) return;
+  if (isAdWrapper(wrapper, tweetId)) wrapper.setAttribute("data-ct-ad", tweetId);
+  else if (mark) wrapper.removeAttribute("data-ct-ad");
+}
+
+function stampWrapper(wrapper) {
+  const id = extractTweetIdFromWrapper(wrapper);
+  if (!id) return;
+  stampAd(wrapper, id);
+  stampWrapperLanguage(wrapper, id);
+}
+
+/* --------------------------------------------------------------------------
+   4. t.co LINK UNSHORTENING & EXTERNAL LINK PRIVACY HARDENING
+   -------------------------------------------------------------------------- */
+function normalizeTcoKey(rawHref) {
+  if (!rawHref) return null;
+  const m = rawHref.match(TCO_RE);
+  if (!m) return null;
+  return m[0].replace(/^http:/i, "https:");
+}
+
+function resolveExpandedUrl(anchor) {
+  const rawHref = anchor.getAttribute("href") || "";
+  const key = normalizeTcoKey(rawHref);
+  if (!key) return null;
+
+  // 1. Authoritative GraphQL / API map (handles link cards, inline links, bios)
+  const fromApi = tcoMap.get(key);
+  if (fromApi) return fromApi;
+
+  // 2. XDS DOM `title` attribute (inline links always carry the full expanded URL here)
+  const title = anchor.getAttribute("title");
+  if (title && (title.startsWith("http://") || title.startsWith("https://")) && !TCO_RE.test(title)) {
+    return title;
+  }
+
+  // 3. Untruncated visible URL text fallback (never uses truncated "…" or "From example.com")
+  const text = (anchor.textContent || "").trim();
+  if (
+    text &&
+    !text.includes("…") &&
+    !text.endsWith("...") &&
+    !/^from\s+/i.test(text) &&
+    UNTRUNCATED_URL_RE.test(text)
+  ) {
+    return /^https?:\/\//i.test(text) ? text : `https://${text}`;
+  }
+
+  return null;
+}
+
+export function processLinkElement(anchor) {
+  if (!anchor || anchor.tagName !== "A") return;
+  const rawHref = anchor.getAttribute("href");
+  if (!rawHref) return;
+
+  // Harden external links for privacy
+  if (
+    currentSettings.strictPrivacy &&
+    (rawHref.startsWith("http://") || rawHref.startsWith("https://")) &&
+    !/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com(?:\/|$)/i.test(rawHref)
+  ) {
+    if (anchor.hasAttribute("ping")) anchor.removeAttribute("ping");
+    const cleaned = cleanTrackingUrl(rawHref);
+    if (cleaned !== rawHref) {
+      // Mark the ad before its twclid marker disappears
+      const wrapper = anchor.closest("li[data-index] > div[data-href]");
+      const adId = wrapper && extractTweetIdFromWrapper(wrapper);
+      if (adId && /[?&]twclid=/.test(rawHref) && currentSettings.hideAds) wrapper.setAttribute("data-ct-ad", adId);
+      anchor.setAttribute("href", cleaned);
+    }
+    if (anchor.getAttribute("referrerpolicy") !== "no-referrer") {
+      anchor.setAttribute("referrerpolicy", "no-referrer");
+    }
+    const rel = anchor.getAttribute("rel") || "";
+    if (!rel.includes("noreferrer") || !rel.includes("noopener")) {
+      anchor.setAttribute("rel", "noopener noreferrer");
+    }
+  }
+
+  if (!currentSettings.unshortenTco) return;
+  if (!TCO_RE.test(rawHref)) return;
+
+  const expanded = resolveExpandedUrl(anchor);
+  if (!expanded) return;
+
+  const finalUrl = currentSettings.strictPrivacy ? cleanTrackingUrl(expanded) : expanded;
+  if (!anchor.dataset.ctOrigHref) {
+    anchor.dataset.ctOrigHref = rawHref;
+  }
+  anchor.setAttribute("href", finalUrl);
+  anchor.setAttribute("title", finalUrl);
+  anchor.dataset.ctUnshortened = "1";
+}
+
+function restoreOriginalTcoLinks() {
+  const links = document.querySelectorAll("a[data-ct-orig-href]");
+  for (let i = 0; i < links.length; i++) {
+    const a = links[i];
+    const orig = a.dataset.ctOrigHref;
+    if (orig) a.setAttribute("href", orig);
+    delete a.dataset.ctUnshortened;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. QUICK CLEAN COPY LINK ACTION (ZERO TRACKING PARAMS)
+   -------------------------------------------------------------------------- */
+export function getArticleCanonicalUrl(article) {
+  if (!article) return null;
+  const isNested = Boolean(article.parentElement?.closest("article"));
+
+  if (!isNested) {
+    const wrapperHref = article.closest("div[data-href]")?.getAttribute("data-href");
+    const fromWrapper = canonicalTweetUrl(wrapperHref);
+    if (fromWrapper) return fromWrapper;
+  }
+
+  const links = article.querySelectorAll('a[href*="/status/"]');
+  for (let i = 0; i < links.length; i++) {
+    const a = links[i];
+    if (a.closest("article") !== article) continue;
+    const href = a.getAttribute("href") || "";
+    if (/\/(?:analytics|photo|video|quotes|retweets|likes)(?:\/|\?|$)/.test(href)) continue;
+    const clean = canonicalTweetUrl(href);
+    if (clean) return clean;
+  }
+
+  return canonicalTweetUrl(location.href);
+}
+
+function copyTextToClipboard(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+  }
+  return Promise.resolve(fallbackCopy(text));
+}
+
+function fallbackCopy(text) {
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.pointerEvents = "none";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  } catch {}
+}
+
+export function attachQuickCopy(article) {
+  if (!article || !currentSettings.quickCopy) return;
+  // Find the Share button belonging directly to this article (not a quoted nested article)
+  const shareButtons = article.querySelectorAll('button[data-engagement-action="share"]');
+  let shareBtn = null;
+  for (let i = 0; i < shareButtons.length; i++) {
+    if (shareButtons[i].closest("article") === article) {
+      shareBtn = shareButtons[i];
+      break;
+    }
+  }
+  if (!shareBtn || !shareBtn.parentElement) return;
+  const container = shareBtn.parentElement;
+  if (container.querySelector(".ct-copy-btn")) return;
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "ct-copy-btn";
+  btn.setAttribute("data-ct-copy", "1");
+  btn.setAttribute("aria-label", "Copy clean link");
+  btn.setAttribute("title", "Copy clean link (no tracking)");
+
+  const pill = document.createElement("span");
+  pill.className = "ct-copy-pill";
+  pill.innerHTML = COPY_ICON_SVG;
+  btn.appendChild(pill);
+
+  let resetTimer = null;
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const cleanUrl = getArticleCanonicalUrl(article);
+    if (!cleanUrl) return;
+    copyTextToClipboard(cleanUrl).then(() => {
+      btn.setAttribute("data-copied", "1");
+      btn.setAttribute("aria-label", "Clean link copied");
+      pill.innerHTML = CHECK_ICON_SVG;
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        btn.removeAttribute("data-copied");
+        btn.setAttribute("aria-label", "Copy clean link");
+        pill.innerHTML = COPY_ICON_SVG;
+      }, 1400);
+    });
+  });
+
+  // Insert right next to Share (Bookmark · Quick Copy · Share)
+  container.insertBefore(btn, shareBtn);
+}
+
+/* --------------------------------------------------------------------------
+   6. FOR YOU DEDUPLICATION (Prevent Repeats Across Refreshes & In-Feed)
+   -------------------------------------------------------------------------- */
+export function loadSeenStore() {
+  seenStore = new Map();
+  const nowSec = Math.floor(Date.now() / 1000);
+  try {
+    const raw = localStorage.getItem(SEEN_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (let i = 0; i < parsed.length; i++) {
+          const entry = parsed[i];
+          if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number") {
+            if (nowSec - entry[1] <= SEEN_TTL_SEC) {
+              seenStore.set(entry[0], entry[1]);
+            }
+          }
+        }
+      }
+    }
+  } catch {}
+  previouslySeen = new Set(seenStore.keys());
+}
+
+export function flushSeenStore() {
+  if (!seenDirty) return;
+  seenDirty = false;
+  clearTimeout(seenFlushTimer);
+  seenFlushTimer = null;
+  try {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const entries = [];
+    for (const [id, ts] of seenStore.entries()) {
+      if (nowSec - ts <= SEEN_TTL_SEC) entries.push([id, ts]);
+    }
+    const trimmed = entries.length > MAX_SEEN_IDS ? entries.slice(-MAX_SEEN_IDS) : entries;
+    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+function scheduleSeenFlush() {
+  seenDirty = true;
+  if (seenFlushTimer) return;
+  seenFlushTimer = setTimeout(flushSeenStore, 3000);
+}
+
+export function markTweetSeen(tweetId) {
+  if (!tweetId) return;
+  const nowSec = Math.floor(Date.now() / 1000);
+  seenStore.delete(tweetId);
+  seenStore.set(tweetId, nowSec);
+  if (seenStore.size > MAX_SEEN_IDS) {
+    const oldest = seenStore.keys().next().value;
+    if (oldest !== undefined) seenStore.delete(oldest);
+  }
+  scheduleSeenFlush();
+}
+
+export function getSeenCount() {
+  return seenStore.size;
+}
+
+export function clearSeenForYou() {
+  seenStore.clear();
+  previouslySeen.clear();
+  for (const timer of dwellTimers.values()) clearTimeout(timer);
+  dwellTimers.clear();
+  seenDirty = false;
+  clearTimeout(seenFlushTimer);
+  seenFlushTimer = null;
+  try {
+    localStorage.removeItem(SEEN_STORAGE_KEY);
+  } catch {}
+  try {
+    window.postMessage({ __ct: "clear_seen" }, location.origin);
+  } catch {}
+  clearLiveDedupeMarks();
+}
+
+function clearLiveDedupeMarks() {
+  const deduped = document.querySelectorAll('[data-ct-deduped="1"]');
+  for (let i = 0; i < deduped.length; i++) {
+    deduped[i].removeAttribute("data-ct-deduped");
+  }
+}
+
+export function isForYouActive() {
+  if (!currentSettings.dedupeForYou || currentSettings.hideForYou) return false;
+  if (location.pathname !== "/home" && location.pathname !== "/") return false;
+  const forYouTab = document.querySelector('button[role="tab"][data-pinned-timeline="for-you"]');
+  return Boolean(forYouTab && forYouTab.getAttribute("aria-selected") === "true");
+}
+
+function ensureSeenObserver() {
+  if (seenIntersectionObserver || typeof IntersectionObserver !== "function") return;
+  seenIntersectionObserver = new IntersectionObserver(
+    (entries) => {
+      if (!isForYouActive()) return;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const wrapper = entry.target;
+        const id = extractTweetIdFromWrapper(wrapper);
+        if (!id) continue;
+
+        if (entry.isIntersecting && wrapper.getAttribute("data-ct-deduped") !== "1") {
+          if (!dwellTimers.has(id) && !seenStore.has(id)) {
+            const timer = setTimeout(() => {
+              dwellTimers.delete(id);
+              if (wrapper.isConnected && isForYouActive()) {
+                markTweetSeen(id);
+                seenIntersectionObserver?.unobserve(wrapper);
+              }
+            }, SEEN_DWELL_MS);
+            dwellTimers.set(id, timer);
+          }
+        } else {
+          // Scrolled away before 1.5s dwell -> cancel so skimmed tweets are never lost
+          const pending = dwellTimers.get(id);
+          if (pending) {
+            clearTimeout(pending);
+            dwellTimers.delete(id);
+          }
+        }
+      }
+    },
+    { threshold: 0.5 }
+  );
+}
+
+function extractTweetIdFromWrapper(wrapper) {
+  const dataHref = wrapper?.getAttribute?.("data-href");
+  if (!dataHref) return null;
+  const m = dataHref.match(STATUS_ID_RE);
+  return m ? m[1] : null;
+}
+
+function evaluateForYouDedupe() {
+  const active = isForYouActive();
+  if (!active) {
+    if (wasForYouActive) {
+      wasForYouActive = false;
+      for (const timer of dwellTimers.values()) clearTimeout(timer);
+      dwellTimers.clear();
+      clearLiveDedupeMarks();
+    }
+    return;
+  }
+
+  // Note: NEVER re-snapshot seenStore into previouslySeen here!
+  // Otherwise clicking a tweet and pressing Back wipes out the feed you were just reading.
+  wasForYouActive = true;
+
+  ensureSeenObserver();
+  const wrappers = document.querySelectorAll("li[data-index] > div[data-href]");
+  const liveSeenInFeed = new Set();
+  const softPriorWrappers = [];
+  let visibleCount = 0;
+
+  for (let i = 0; i < wrappers.length; i++) {
+    const wrapper = wrappers[i];
+    const id = extractTweetIdFromWrapper(wrapper);
+    if (!id) continue;
+
+    // 1. Exact duplicate already rendered in the same live For You DOM -> always collapse
+    if (liveSeenInFeed.has(id)) {
+      if (wrapper.getAttribute("data-ct-deduped") !== "1") {
+        wrapper.setAttribute("data-ct-deduped", "1");
+      }
+      continue;
+    }
+
+    // 2. Previously seen in a PRIOR session -> soft-collapse (subject to safety floor)
+    if (previouslySeen.has(id)) {
+      softPriorWrappers.push(wrapper);
+      if (wrapper.getAttribute("data-ct-deduped") !== "1") {
+        wrapper.setAttribute("data-ct-deduped", "1");
+      }
+      continue;
+    }
+
+    liveSeenInFeed.add(id);
+    visibleCount++;
+    if (wrapper.hasAttribute("data-ct-deduped")) {
+      wrapper.removeAttribute("data-ct-deduped");
+    }
+    if (seenIntersectionObserver && wrapper.dataset.ctObservedId !== id) {
+      wrapper.dataset.ctObservedId = id;
+      seenIntersectionObserver.observe(wrapper);
+    }
+  }
+
+  // Safety floor: if prior-session dedupe would leave the viewport starved, rescue newest items
+  if (visibleCount < MIN_VISIBLE_FORYOU_FLOOR && softPriorWrappers.length > 0) {
+    const needed = Math.min(MIN_VISIBLE_FORYOU_FLOOR - visibleCount, softPriorWrappers.length);
+    for (let i = 0; i < needed; i++) {
+      softPriorWrappers[i].removeAttribute("data-ct-deduped");
+    }
+  }
+}
+
+/* --------------------------------------------------------------------------
+   7. SINGLE rAF-BATCHED DOM ENHANCER (Zero Scroll Listeners)
+   -------------------------------------------------------------------------- */
+export function processSubtree(root) {
+  if (!root || root.nodeType !== 1) return;
+
+  // 1. Timeline item wrappers (language stamping)
+  const wrappers = root.matches?.("li[data-index] > div[data-href]")
+    ? [root]
+    : root.querySelectorAll("li[data-index] > div[data-href]");
+  for (let i = 0; i < wrappers.length; i++) {
+    stampWrapper(wrappers[i]);
+  }
+
+  // 2. Quick Copy buttons on articles
+  if (currentSettings.quickCopy) {
+    const articles = root.matches?.("article") ? [root] : root.querySelectorAll("article");
+    for (let i = 0; i < articles.length; i++) {
+      attachQuickCopy(articles[i]);
+    }
+  }
+
+  // 3. t.co unshortening + external link privacy
+  if (currentSettings.unshortenTco || currentSettings.strictPrivacy) {
+    const links = root.matches?.("a[href]") ? [root] : root.querySelectorAll('a[href^="http"]');
+    for (let i = 0; i < links.length; i++) {
+      processLinkElement(links[i]);
+    }
+  }
+
+  // 4. For You deduplication check
+  evaluateForYouDedupe();
+}
+
+function flushPendingDom() {
+  rafPending = false;
+  if (pendingNodes.size === 0) return;
+  const batch = [...pendingNodes];
+  pendingNodes.clear();
+
+  let hasTimelineChange = false;
+  for (let i = 0; i < batch.length; i++) {
+    const node = batch[i];
+    if (!node.isConnected) continue;
+    if (node.classList?.contains("ct-copy-btn")) continue;
+
+    // Fast targeted work on just the added subtree
+    const wrappers = node.matches?.("li[data-index] > div[data-href]")
+      ? [node]
+      : node.querySelectorAll?.("li[data-index] > div[data-href]") || [];
+    if (wrappers.length > 0) {
+      hasTimelineChange = true;
+      for (let j = 0; j < wrappers.length; j++) stampWrapper(wrappers[j]);
+    } else {
+      // Late-rendered parts (action bar, card) land inside an existing post: re-check only that post
+      const outer = node.closest?.("li[data-index] > div[data-href]");
+      if (outer) stampWrapper(outer);
+    }
+
+    if (currentSettings.quickCopy) {
+      const articles = node.matches?.("article")
+        ? [node]
+        : node.querySelectorAll?.("article") || [];
+      for (let j = 0; j < articles.length; j++) {
+        attachQuickCopy(articles[j]);
+      }
+    }
+
+    if (currentSettings.unshortenTco || currentSettings.strictPrivacy) {
+      const links = node.matches?.('a[href^="http"]')
+        ? [node]
+        : node.querySelectorAll?.('a[href^="http"]') || [];
+      for (let j = 0; j < links.length; j++) {
+        processLinkElement(links[j]);
+      }
+    }
+  }
+
+  if (hasTimelineChange) {
+    evaluateForYouDedupe();
+  }
+}
+
+function attachDomObserver() {
+  const target = document.querySelector("main") || document.body;
+  if (!target || domObserverTarget === target) return;
+
+  if (domObserver) domObserver.disconnect();
+  domObserverTarget = target;
+
+  domObserver = new MutationObserver((mutations) => {
+    let added = false;
+    for (let i = 0; i < mutations.length; i++) {
+      const nodes = mutations[i].addedNodes;
+      for (let j = 0; j < nodes.length; j++) {
+        const n = nodes[j];
+        if (n.nodeType !== 1) continue;
+        if (n.classList?.contains("ct-copy-btn") || n.id === "cleantwitter-lang-css") continue;
+        pendingNodes.add(n);
+        added = true;
+      }
+    }
+    if (added && !rafPending) {
+      rafPending = true;
+      (typeof requestAnimationFrame === "function" ? requestAnimationFrame : setTimeout)(
+        flushPendingDom,
+        0
+      );
+    }
+  });
+
+  domObserver.observe(target, { childList: true, subtree: true });
+
+  // Upgrade observer target from body -> main once SPA mounts <main>
+  if (target === document.body) {
+    const checkMain = () => {
+      const m = document.querySelector("main");
+      if (m && domObserverTarget !== m) {
+        attachDomObserver();
+        processSubtree(m);
+      }
+    };
+    setTimeout(checkMain, 400);
+    setTimeout(checkMain, 1500);
+  }
+}
+
+/** Ingest t.co & tweet language metadata extracted by page-hook.js */
+export function ingestApiMetadata(payload) {
+  if (!payload || typeof payload !== "object") return;
+  let tcoAdded = false;
+  let langAdded = false;
+
+  if (payload.tco && typeof payload.tco === "object") {
+    for (const [k, v] of Object.entries(payload.tco)) {
+      if (k && v && !tcoMap.has(k)) {
+        boundedMapSet(tcoMap, k, v);
+        tcoAdded = true;
+      }
+    }
+  }
+
+  if (payload.langs && typeof payload.langs === "object") {
+    for (const [id, lang] of Object.entries(payload.langs)) {
+      if (id && lang && !tweetLangMap.has(id)) {
+        boundedMapSet(tweetLangMap, id, lang);
+        langAdded = true;
+      }
+    }
+  }
+
+  if (!document.body) return;
+
+  if (tcoAdded && currentSettings.unshortenTco) {
+    const tcoLinks = document.querySelectorAll('a[href^="https://t.co/"], a[href^="http://t.co/"]');
+    for (let i = 0; i < tcoLinks.length; i++) {
+      processLinkElement(tcoLinks[i]);
+    }
+  }
+
+  if (langAdded && currentSettings.blockedLangs.length > 0) {
+    const wrappers = document.querySelectorAll("li[data-index] > div[data-href]");
+    for (let i = 0; i < wrappers.length; i++) {
+      stampWrapper(wrappers[i]);
+    }
+  }
+}
+
+function attachMessageBridge() {
+  window.addEventListener("message", (event) => {
+    if (event.source !== window) return;
+    const data = event.data;
+    if (!data || data.__ct !== "meta") return;
+    ingestApiMetadata(data);
+  });
+}
+
+function attachTabSwitchListener() {
+  document.addEventListener(
+    "click",
+    (e) => {
+      const tab = e.target?.closest?.('button[role="tab"]');
+      if (!tab) return;
+      // Re-evaluate For You deduplication right after React switches tab aria-selected
+      setTimeout(() => evaluateForYouDedupe(), 60);
+      setTimeout(() => evaluateForYouDedupe(), 300);
+    },
+    { passive: true }
+  );
+}
+
+function upgradeAllMatchingTco(tcoKey, expandedUrl) {
+  if (!tcoKey || !expandedUrl) return;
+  boundedMapSet(tcoMap, tcoKey, expandedUrl);
+  if (!document.body) return;
+  const links = document.querySelectorAll('a[href^="https://t.co/"], a[href^="http://t.co/"]');
+  for (let i = 0; i < links.length; i++) {
+    if (normalizeTcoKey(links[i].getAttribute("href")) === tcoKey) {
+      processLinkElement(links[i]);
+    }
+  }
+}
+
+async function resolveTcoOnDemand(tcoKey) {
+  if (!tcoKey || !asyncTcoResolver) return null;
+  if (tcoMap.has(tcoKey)) return tcoMap.get(tcoKey);
+  if (inflightTco.has(tcoKey)) return null;
+  inflightTco.add(tcoKey);
+  try {
+    const resolved = await asyncTcoResolver(tcoKey, Boolean(currentSettings.strictPrivacy));
+    if (resolved && !TCO_RE.test(resolved)) {
+      upgradeAllMatchingTco(tcoKey, resolved);
+      return resolved;
+    }
+  } catch {} finally {
+    inflightTco.delete(tcoKey);
+  }
+  return null;
+}
+
+function attachLinkInteractionGuards() {
+  // 1. Pre-resolve opaque embedded card t.co links on hover (cookieless, refererless)
+  document.addEventListener(
+    "pointerenter",
+    (e) => {
+      if (!currentSettings.unshortenTco || !asyncTcoResolver) return;
+      const a = e.target?.closest?.('a[href^="https://t.co/"], a[href^="http://t.co/"]');
+      if (!a) return;
+      const key = normalizeTcoKey(a.getAttribute("href"));
+      if (key && !tcoMap.has(key)) {
+        resolveTcoOnDemand(key);
+      }
+    },
+    { capture: true, passive: true }
+  );
+
+  // 2. Prevent X card click handlers from hijacking unshortened links back to t.co,
+  //    and resolve opaque card t.co links right before opening if clicked before hover resolved
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (!currentSettings.unshortenTco) return;
+      const a = e.target?.closest?.("a[href]");
+      if (!a) return;
+
+      if (a.dataset.ctUnshortened === "1") {
+        // Keep browser's native link navigation, block X's parent card React handler
+        e.stopPropagation();
+        return;
+      }
+
+      const rawHref = a.getAttribute("href") || "";
+      if (!TCO_RE.test(rawHref) || !asyncTcoResolver) return;
+      if (e.button !== 0) return;
+
+      const key = normalizeTcoKey(rawHref);
+      if (!key) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      resolveTcoOnDemand(key).then((resolved) => {
+        const dest = resolved
+          ? currentSettings.strictPrivacy
+            ? cleanTrackingUrl(resolved)
+            : resolved
+          : rawHref;
+        window.open(dest, "_blank", "noopener,noreferrer");
+      });
+    },
+    { capture: true }
+  );
+}
+
+export function setTcoResolver(fn) {
+  asyncTcoResolver = typeof fn === "function" ? fn : null;
+}
+
+/* --------------------------------------------------------------------------
+   BOOT ENTRYPOINT
+   -------------------------------------------------------------------------- */
+export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
+  if (typeof resolveTcoFn === "function") {
+    asyncTcoResolver = resolveTcoFn;
+  }
+  loadSeenStore();
+  attachMessageBridge();
+
+  try {
+    const cached = localStorage.getItem(STORAGE_KEY);
+    if (cached) {
+      applySettings(JSON.parse(cached));
+    } else {
+      applySettings(DEFAULTS);
+    }
+  } catch {
+    applySettings(DEFAULTS);
+  }
+
+  if (typeof loadAsyncSettings === "function") {
+    loadAsyncSettings((saved) => {
+      if (saved && typeof saved === "object") {
+        applySettings(saved);
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              ...DEFAULTS,
+              ...saved,
+              blockedLangs: normalizeBlockedLangs(saved.blockedLangs),
+            })
+          );
+        } catch {}
+      }
+    });
+  }
+
+  if (typeof subscribeChanges === "function") {
+    subscribeChanges((updated) => {
+      applySettings(updated);
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            ...DEFAULTS,
+            ...updated,
+            blockedLangs: normalizeBlockedLangs(updated.blockedLangs),
+          })
+        );
+      } catch {}
+    });
+  }
+
+  const onReady = () => {
+    syncBranding();
+    syncBlockedLangCss();
+    attachTabSwitchListener();
+    attachLinkInteractionGuards();
+    attachDomObserver();
+    processSubtree(document.querySelector("main") || document.body);
+    if (currentSettings.hideForYou) scheduleFollowingSwitch();
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", onReady, { once: true });
+  } else {
+    onReady();
+  }
+
+  // Persist seen tweets cleanly when hiding or leaving page
+  window.addEventListener("pagehide", flushSeenStore);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushSeenStore();
+  });
+
+  // SPA navigation support
+  const onNavigate = () => {
+    fixTitle();
+    if (currentSettings.strictPrivacy && history?.replaceState) {
+      const cleaned = cleanTrackingUrl(location.href);
+      if (cleaned && cleaned !== location.href) {
+        try {
+          history.replaceState(history.state, "", cleaned);
+        } catch {}
+      }
+    }
+    if (currentSettings.hideForYou) scheduleFollowingSwitch();
+    setTimeout(() => {
+      attachDomObserver();
+      processSubtree(document.querySelector("main") || document.body);
+    }, 100);
+  };
+
+  if ("navigation" in window && window.navigation?.addEventListener) {
+    window.navigation.addEventListener("navigatesuccess", onNavigate);
+  } else {
+    window.addEventListener("popstate", onNavigate);
+  }
+}

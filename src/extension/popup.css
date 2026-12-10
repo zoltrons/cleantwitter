@@ -1,0 +1,311 @@
+:root {
+  --bg: #15202b;
+  --surface: #192734;
+  --surface-hover: #22303c;
+  --border: #38444d;
+  --text: #ffffff;
+  --muted: #8899a6;
+  --accent: #1da1f2;
+  --accent-hover: #1a91da;
+  --danger: #e0245e;
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  inline-size: 344px;
+  max-block-size: 580px;
+  overflow-y: auto;
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ct-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.ct-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ct-bird {
+  inline-size: 24px;
+  block-size: 24px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.ct-brand h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.ct-sub {
+  margin: 1px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.ct-reset,
+.ct-mini-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 9999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.ct-mini-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.ct-reset:hover,
+.ct-mini-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+  background: rgba(29, 161, 242, 0.1);
+}
+
+.ct-reset:focus-visible,
+.ct-mini-btn:focus-visible,
+.ct-chip:focus-visible,
+.ct-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ct-body {
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.ct-group {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ct-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.ct-group h2 {
+  margin: 2px 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ct-group-head h2 {
+  margin: 2px;
+}
+
+.ct-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 18px;
+  padding: 0 5px;
+  block-size: 16px;
+  border-radius: 9999px;
+  background: var(--danger);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.ct-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg);
+  border-radius: 9999px;
+}
+
+.ct-seg {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.ct-seg input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ct-seg:has(input:checked) {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.ct-seg:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ct-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.1s ease;
+}
+
+.ct-row:hover {
+  background: var(--surface-hover);
+}
+
+.ct-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+}
+
+.ct-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* Language blocking chips */
+.ct-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 2px 6px;
+}
+
+.ct-chip {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  border-radius: 9999px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.ct-chip:hover {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.ct-chip[aria-pressed="true"] {
+  background: rgba(224, 36, 94, 0.18);
+  border-color: var(--danger);
+  color: #ff6b98;
+}
+
+.ct-lang-input-row {
+  padding: 2px;
+}
+
+.ct-input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.ct-input::placeholder {
+  color: var(--muted);
+}
+
+/* Native HTML switch with clean pill styling for Chromium browsers */
+.ct-row input[type="checkbox"][switch] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  inline-size: 34px;
+  block-size: 20px;
+  border-radius: 9999px;
+  background: #38444d;
+  margin: 0;
+  flex-shrink: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+  transition: background-color 0.15s ease;
+}
+
+.ct-row input[type="checkbox"][switch]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.15s ease;
+}
+
+.ct-row input[type="checkbox"][switch]:checked {
+  background: var(--accent);
+}
+
+.ct-row input[type="checkbox"][switch]:checked::after {
+  transform: translateX(14px);
+}
+
+.ct-row input[type="checkbox"][switch]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

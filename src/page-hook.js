@@ -1,0 +1,877 @@
+/* ==========================================================================
+   CleanTwitter MAIN-World Hook
+   Runs at document_start in the page JS context (world: "MAIN").
+   1. Strict Privacy Shield: neutralizes telemetry beacons, jot/ces logs,
+      ad-attribution requests, and clipboard/URL tracking params with 0 retries.
+   2. Auto-Refresh Blocker: blocks unwanted background HomeTimeline /
+      HomeLatestTimeline polling & tab-focus auto-refreshes while preserving
+      initial loads, infinite scroll (cursor), tab clicks, and manual refreshes.
+   3. Zero-Gap GraphQL Pre-Filter: strips promoted ads, blocked-language tweets,
+      and previously-seen For You repeats BEFORE React/TanStack Virtual renders
+      them (0px gap, 0 wasted renders, safety floor so For You never starves).
+   4. Passive Metadata Tap: extracts `t.co` -> `expanded_url` and tweet `lang`
+      from all X API JSON responses with zero extra network requests.
+   ========================================================================== */
+
+import {
+  SEEN_STORAGE_KEY,
+  STORAGE_KEY,
+  cleanTrackingUrl,
+  normalizeBlockedLangs,
+} from "./config.js";
+
+const TELEMETRY_PATTERNS = [
+  /\/i\/api\/(?:1\.1|2)\/jot\//i,
+  /\/1\.1\/jot\//i,
+  /\/i\/api\/1\.1\/ces\//i,
+  /\/i\/api\/1\.1\/promoted_content\/log\.json/i,
+  /\/1\.1\/promoted_content\/log\.json/i,
+  /\/i\/api\/1\.1\/branch\/init\.json/i,
+  /\/i\/api\/1\.1\/onboarding\/attribution/i,
+  /\/i\/api\/1\.1\/telemetry\//i,
+  /\/i\/api\/1\.1\/metrics\//i,
+  /\/i\/api\/1\.1\/client_error\//i,
+  /^https?:\/\/(?:analytics|ads-api)\.(?:x|twitter)\.com\//i,
+  /^https?:\/\/(?:static\.)?ads-twitter\.com\//i,
+  /^https?:\/\/t\.co\/(?:1\/)?i\/adsct/i,
+  /^https?:\/\/(?:www\.)?google-analytics\.com\//i,
+  /^https?:\/\/(?:www\.)?googletagmanager\.com\//i,
+  /^https?:\/\/api2\.branch\.io\//i,
+  /\/(?:i\/api\/)?1\.1\/(?:scribe|attribution)(?:[/.?]|$)/i,
+  /\/i\/(?:api\/1\.1\/)?csp_report/i,
+  /^https?:\/\/ads\.(?:x|twitter)\.com\//i,
+];
+
+// Keys that only exist (non-null) on ad entries, in both snake_case and camelCase XDS payloads
+const PROMO_KEY_RE = /^(?:promoted_?metadata|promoted_?content|ad_?metadata)$/i;
+const ENTRY_ARRAY_KEYS = new Set(["entries", "items", "moduleItems", "module_items"]);
+
+const API_INSPECT_RE = /(?:\/i\/api)?\/(?:graphql|1\.1|2)\//i;
+const GRAPHQL_RE = /(?:\/i\/api)?\/graphql\//i;
+const HOME_TIMELINE_RE = /(?:\/i\/api)?\/graphql\/[^/?#]+\/(HomeTimeline|HomeLatestTimeline)(?:[/?#]|$)/i;
+const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
+const SEEN_TTL_SEC = 48 * 60 * 60; // 48 hours
+const MIN_FORYOU_BATCH_FLOOR = 3; // Never starve For You batch below 3 organic tweets
+const EXPLICIT_REFRESH_WINDOW_MS = 2500;
+
+export function isTelemetryUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  for (let i = 0; i < TELEMETRY_PATTERNS.length; i++) {
+    if (TELEMETRY_PATTERNS[i].test(rawUrl)) return true;
+  }
+  return false;
+}
+
+export function normalizeTcoUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return null;
+  const m = rawUrl.match(TCO_RE);
+  if (!m) return null;
+  return m[0].replace(/^http:/i, "https:");
+}
+
+function readCachedSettings() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function getBoolFlag(attrName, configKey, defaultVal = true) {
+  try {
+    const attr = document.documentElement?.getAttribute(attrName);
+    if (attr === "0") return false;
+    if (attr === "1") return true;
+    const cached = readCachedSettings();
+    if (typeof cached[configKey] === "boolean") return cached[configKey];
+  } catch {}
+  return defaultVal;
+}
+
+function getBlockedLangSet() {
+  try {
+    const cached = readCachedSettings();
+    const list = normalizeBlockedLangs(cached.blockedLangs);
+    return new Set(list);
+  } catch {
+    return new Set();
+  }
+}
+
+function isPrivacyEnabled() {
+  return getBoolFlag("data-ct-privacy", "strictPrivacy", true);
+}
+
+function isAutoRefreshBlocked() {
+  return getBoolFlag("data-ct-no-autorefresh", "blockAutoRefresh", true);
+}
+
+function isAdsHidden() {
+  return getBoolFlag("data-ct-no-ads", "hideAds", true);
+}
+
+function isForYouDedupeEnabled() {
+  return (
+    getBoolFlag("data-ct-dedupe-foryou", "dedupeForYou", true) &&
+    !getBoolFlag("data-ct-no-foryou", "hideForYou", false)
+  );
+}
+
+function isTcoUrl(url) {
+  return typeof url === "string" && TCO_RE.test(url);
+}
+
+/** Snapshot previously-seen For You tweet IDs once per page load (never wipes active session). */
+function loadPriorSeenSnapshot() {
+  const set = new Set();
+  const nowSec = Math.floor(Date.now() / 1000);
+  try {
+    const raw = localStorage.getItem(SEEN_STORAGE_KEY);
+    if (!raw) return set;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return set;
+    for (let i = 0; i < parsed.length; i++) {
+      const item = parsed[i];
+      if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "number") {
+        if (nowSec - item[1] <= SEEN_TTL_SEC) {
+          set.add(item[0]);
+        }
+      }
+    }
+  } catch {}
+  return set;
+}
+
+/** Extract GraphQL `variables` object from either a GET query string or a POST JSON body. */
+export function parseGraphqlVariables(url, body) {
+  try {
+    if (typeof body === "string" && body.trim().startsWith("{")) {
+      const parsed = JSON.parse(body);
+      if (parsed && typeof parsed.variables === "object" && parsed.variables !== null) {
+        return parsed.variables;
+      }
+      if (typeof parsed?.variables === "string") {
+        return JSON.parse(parsed.variables);
+      }
+    }
+  } catch {}
+
+  try {
+    if (typeof url === "string" && url.includes("variables=")) {
+      const u = new URL(url, "https://x.com");
+      const rawVars = u.searchParams.get("variables");
+      if (rawVars) return JSON.parse(rawVars);
+    }
+  } catch {}
+
+  return null;
+}
+
+export function getHomeTimelineOp(url) {
+  if (typeof url !== "string") return null;
+  const m = url.match(HOME_TIMELINE_RE);
+  return m ? m[1] : null;
+}
+
+function isLangBlocked(lang, blockedSet) {
+  if (!lang || !blockedSet || blockedSet.size === 0) return false;
+  const lower = String(lang).toLowerCase();
+  if (blockedSet.has(lower)) return true;
+  const dash = lower.indexOf("-");
+  if (dash > 0 && blockedSet.has(lower.slice(0, dash))) return true;
+  return false;
+}
+
+function unwrapTweetResult(itemContent) {
+  const res = itemContent?.tweet_results?.result;
+  if (!res || typeof res !== "object") return null;
+  if (res.__typename === "TweetWithVisibilityResults" && res.tweet) {
+    return res.tweet;
+  }
+  return res;
+}
+
+function getEntryMeta(entry) {
+  if (!entry || typeof entry !== "object") return { isCursor: false, tweetId: null, lang: null };
+  const entryId = typeof entry.entryId === "string" ? entry.entryId : "";
+  const content = entry.content;
+
+  // Never filter cursors!
+  if (
+    entryId.startsWith("cursor-") ||
+    content?.cursorType ||
+    content?.entryType === "TimelineTimelineCursor" ||
+    content?.__typename === "TimelineTimelineCursor"
+  ) {
+    return { isCursor: true, tweetId: null, lang: null };
+  }
+
+  const itemContent = content?.itemContent;
+
+  const tweet = unwrapTweetResult(itemContent);
+  const tweetId =
+    (typeof tweet?.rest_id === "string" && tweet.rest_id) ||
+    (typeof tweet?.legacy?.id_str === "string" && tweet.legacy.id_str) ||
+    null;
+  const lang = typeof tweet?.legacy?.lang === "string" ? tweet.legacy.lang.toLowerCase() : null;
+
+  return { isCursor: false, tweetId, lang };
+}
+
+/** True for timeline entries/items that carry ad markers (entryId or promoted metadata within 4 levels). */
+export function isPromotedEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  const entryId = entry.entryId ?? entry.entry_id;
+  if (typeof entryId === "string") {
+    if (entryId.startsWith("cursor-")) return false;
+    if (entryId.includes("promoted")) return true;
+  }
+  const stack = [[entry, 0]];
+  while (stack.length > 0) {
+    const [node, depth] = stack.pop();
+    for (const key of Object.keys(node)) {
+      const val = node[key];
+      if (!val || typeof val !== "object") continue;
+      if (PROMO_KEY_RE.test(key) && Object.keys(val).length > 0) return true;
+      // Don't descend into tweet bodies: organic tweets never carry ad keys deeper down
+      if (depth < 4 && !Array.isArray(val) && key !== "legacy" && key !== "core") stack.push([val, depth + 1]);
+    }
+  }
+  return false;
+}
+
+/** Remove promoted entries from every timeline-shaped array in a parsed API payload. Returns removed count. */
+export function stripPromotedEntries(root) {
+  let removed = 0;
+  const stack = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+    for (const key of Object.keys(node)) {
+      const val = node[key];
+      if (!val || typeof val !== "object") continue;
+      if (Array.isArray(val) && ENTRY_ARRAY_KEYS.has(key)) {
+        const kept = val.filter((e) => !isPromotedEntry(e));
+        if (kept.length !== val.length) {
+          removed += val.length - kept.length;
+          node[key] = kept;
+        }
+        for (const e of kept) if (e && typeof e === "object") stack.push(e);
+      } else {
+        stack.push(val);
+      }
+    }
+  }
+  return removed;
+}
+
+/** Strip ads from any X API JSON text (search, replies, profiles, lists...). */
+export function filterAdsPayload(jsonText) {
+  if (typeof jsonText !== "string" || !/promoted|ad_?metadata/i.test(jsonText)) {
+    return { text: jsonText, modified: false };
+  }
+  try {
+    const root = JSON.parse(jsonText);
+    if (stripPromotedEntries(root) > 0) return { text: JSON.stringify(root), modified: true };
+  } catch {}
+  return { text: jsonText, modified: false };
+}
+
+/**
+ * Filter HomeTimeline / HomeLatestTimeline GraphQL JSON BEFORE React renders it:
+ * - Removes promoted ads -> 0px gap
+ * - Removes blocked-language tweets -> 0px gap
+ * - On HomeTimeline (For You) only: removes exact in-session duplicates & prior-session
+ *   seen tweets while enforcing MIN_FORYOU_BATCH_FLOOR so the feed never starves!
+ * - Always preserves cursor entries so infinite scroll never breaks.
+ */
+export function filterHomeTimelinePayload(jsonText, opName, opts) {
+  if (!jsonText || typeof jsonText !== "string") return { text: jsonText, modified: false };
+
+  const {
+    hideAds = true,
+    dedupeForYou = true,
+    blockedLangs = new Set(),
+    priorSeen = new Set(),
+    deliveredInSession = new Set(),
+  } = opts || {};
+
+  const isForYou = opName === "HomeTimeline";
+  const wantDedupe = isForYou && dedupeForYou;
+  const wantLang = blockedLangs && blockedLangs.size > 0;
+  if (!hideAds && !wantDedupe && !wantLang) {
+    return { text: jsonText, modified: false };
+  }
+
+  let root;
+  try {
+    root = JSON.parse(jsonText);
+  } catch {
+    return { text: jsonText, modified: false };
+  }
+
+  let modified = hideAds && stripPromotedEntries(root) > 0;
+  const instructions =
+    root?.data?.home?.home_timeline_urt?.instructions ||
+    root?.data?.home?.home_latest_timeline_urt?.instructions;
+  if (!Array.isArray(instructions)) {
+    return modified ? { text: JSON.stringify(root), modified: true } : { text: jsonText, modified: false };
+  }
+
+  for (let i = 0; i < instructions.length; i++) {
+    const inst = instructions[i];
+    if (!inst || !Array.isArray(inst.entries)) continue;
+
+    const kept = [];
+    const softPriorSeen = []; // Can be restored if batch would starve below safety floor
+    let organicKeptCount = 0;
+
+    for (let j = 0; j < inst.entries.length; j++) {
+      const entry = inst.entries[j];
+      const meta = getEntryMeta(entry);
+
+      if (meta.isCursor) {
+        kept.push(entry);
+        continue;
+      }
+
+      // 2. Hard filter: Blocked languages
+      if (wantLang && meta.lang && isLangBlocked(meta.lang, blockedLangs)) {
+        modified = true;
+        continue;
+      }
+
+      // 3. For You deduplication
+      if (wantDedupe && meta.tweetId) {
+        // Exact duplicate already delivered during THIS session -> always drop
+        if (deliveredInSession.has(meta.tweetId)) {
+          modified = true;
+          continue;
+        }
+        // Previously seen in an earlier session -> soft-drop (respecting safety floor)
+        if (priorSeen.has(meta.tweetId)) {
+          softPriorSeen.push({ entry, tweetId: meta.tweetId });
+          modified = true;
+          continue;
+        }
+        deliveredInSession.add(meta.tweetId);
+        organicKeptCount++;
+        kept.push(entry);
+        continue;
+      }
+
+      if (meta.tweetId) organicKeptCount++;
+      kept.push(entry);
+    }
+
+    // Safety floor: if dropping prior-session tweets starved a batch, keep enough to stay healthy
+    if (wantDedupe && organicKeptCount < MIN_FORYOU_BATCH_FLOOR && softPriorSeen.length > 0) {
+      const needed = Math.min(MIN_FORYOU_BATCH_FLOOR - organicKeptCount, softPriorSeen.length);
+      // Insert rescued tweets before trailing cursor entries
+      let insertIdx = kept.length;
+      while (insertIdx > 0 && getEntryMeta(kept[insertIdx - 1]).isCursor) {
+        insertIdx--;
+      }
+      const rescued = softPriorSeen.slice(0, needed);
+      for (let k = 0; k < rescued.length; k++) {
+        deliveredInSession.add(rescued[k].tweetId);
+      }
+      kept.splice(insertIdx, 0, ...rescued.map((r) => r.entry));
+    }
+
+    inst.entries = kept;
+  }
+
+  return modified ? { text: JSON.stringify(root), modified: true } : { text: jsonText, modified: false };
+}
+
+/**
+ * Walk a parsed X API JSON payload iteratively to harvest:
+ * - t.co -> expanded_url mappings (tweets, cards, bios, profiles)
+ * - tweetId -> ISO language code mappings (even for auto-translated tweets)
+ */
+export function extractApiMetadata(jsonText) {
+  const tco = {};
+  const langs = {};
+  if (!jsonText || typeof jsonText !== "string" || jsonText.length < 20) {
+    return { tco, langs, count: 0 };
+  }
+  if (!jsonText.includes("t.co/") && !jsonText.includes('"lang"')) {
+    return { tco, langs, count: 0 };
+  }
+
+  let root;
+  try {
+    root = JSON.parse(jsonText);
+  } catch {
+    return { tco, langs, count: 0 };
+  }
+
+  let count = 0;
+  const stack = [root];
+
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== "object") continue;
+
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const item = node[i];
+        if (item && typeof item === "object") stack.push(item);
+      }
+      continue;
+    }
+
+    // 1. Standard entity URL pair (supports both snake_case and camelCase XDS GraphQL)
+    const rawShort =
+      (typeof node.url === "string" && isTcoUrl(node.url) && node.url) ||
+      (typeof node.short_url === "string" && isTcoUrl(node.short_url) && node.short_url) ||
+      (typeof node.shortUrl === "string" && isTcoUrl(node.shortUrl) && node.shortUrl) ||
+      null;
+    const rawExpanded =
+      (typeof node.expanded_url === "string" && node.expanded_url) ||
+      (typeof node.expandedUrl === "string" && node.expandedUrl) ||
+      (typeof node.destination_url === "string" && node.destination_url) ||
+      (typeof node.destinationUrl === "string" && node.destinationUrl) ||
+      null;
+
+    if (
+      rawShort &&
+      rawExpanded &&
+      (rawExpanded.startsWith("http://") || rawExpanded.startsWith("https://")) &&
+      !isTcoUrl(rawExpanded)
+    ) {
+      const key = normalizeTcoUrl(rawShort);
+      if (key && !tco[key]) {
+        tco[key] = rawExpanded;
+        count++;
+      }
+    }
+
+    // 2. Card binding values fallback (snake_case & camelCase)
+    const bindingValues = node.binding_values || node.bindingValues;
+    if (rawShort && bindingValues) {
+      const key = normalizeTcoUrl(rawShort);
+      if (key && !tco[key]) {
+        const list = Array.isArray(bindingValues)
+          ? bindingValues
+          : Object.entries(bindingValues).map(([k, value]) => ({ key: k, value }));
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          const val = entry?.value?.string_value || entry?.value?.stringValue;
+          if (typeof val !== "string") continue;
+          if (
+            (entry.key === "website_dest_url" ||
+              entry.key === "expanded_url" ||
+              entry.key === "expandedUrl" ||
+              entry.key === "dest_url" ||
+              entry.key === "card_url") &&
+            (val.startsWith("http://") || val.startsWith("https://")) &&
+            !isTcoUrl(val)
+          ) {
+            tco[key] = val;
+            count++;
+            break;
+          }
+          if (entry.key === "unified_card" && val.startsWith("{")) {
+            try {
+              stack.push(JSON.parse(val));
+            } catch {}
+          }
+        }
+      }
+    }
+
+    if (typeof node.lang === "string" && node.lang.length >= 2 && node.lang.length <= 8) {
+      const id =
+        (typeof node.id_str === "string" && /^\d+$/.test(node.id_str) && node.id_str) ||
+        (typeof node.idStr === "string" && /^\d+$/.test(node.idStr) && node.idStr) ||
+        (typeof node.rest_id === "string" && /^\d+$/.test(node.rest_id) && node.rest_id) ||
+        (typeof node.restId === "string" && /^\d+$/.test(node.restId) && node.restId);
+      if (id && !langs[id]) {
+        langs[id] = node.lang.toLowerCase();
+        count++;
+      }
+    }
+
+    const wrapId =
+      (typeof node.rest_id === "string" && /^\d+$/.test(node.rest_id) && node.rest_id) ||
+      (typeof node.restId === "string" && /^\d+$/.test(node.restId) && node.restId);
+    if (
+      wrapId &&
+      node.legacy &&
+      typeof node.legacy.lang === "string" &&
+      !langs[wrapId]
+    ) {
+      langs[wrapId] = node.legacy.lang.toLowerCase();
+      count++;
+    }
+
+    const keys = Object.keys(node);
+    for (let i = 0; i < keys.length; i++) {
+      const child = node[keys[i]];
+      if (child && typeof child === "object") stack.push(child);
+    }
+  }
+
+  return { tco, langs, count };
+}
+
+function emitMetadata(jsonText) {
+  const { tco, langs, count } = extractApiMetadata(jsonText);
+  if (count > 0) {
+    try {
+      window.postMessage({ __ct: "meta", tco, langs }, location.origin);
+    } catch {}
+  }
+}
+
+function resolveRequestUrl(input) {
+  if (typeof input === "string") return input;
+  if (input && typeof input.url === "string") return input.url; // Request
+  if (input && typeof input.href === "string") return input.href; // URL
+  return "";
+}
+
+function makeNoOpHomeTimelineBody() {
+  return JSON.stringify({
+    data: {
+      home: {
+        home_timeline_urt: {
+          instructions: [],
+        },
+      },
+    },
+  });
+}
+
+/** Install all MAIN-world hooks once per window. */
+export function installPageHooks(win = window) {
+  if (!win || win.__ctPageHooksInstalled) return;
+  win.__ctPageHooksInstalled = true;
+
+  const priorSeen = loadPriorSeenSnapshot();
+  const deliveredInSession = new Set();
+  const loadedTimelines = new Set();
+  let lastExplicitRefreshAt = 0;
+
+  // Listen for clear-seen command from isolated runtime / popup
+  try {
+    win.addEventListener?.("message", (event) => {
+      if (event.source !== win) return;
+      if (event.data?.__ct === "clear_seen") {
+        priorSeen.clear();
+        deliveredInSession.clear();
+      }
+    });
+  } catch {}
+
+  // Detect explicit user refresh gestures (tab click, Home icon, "Show N posts", Retry)
+  try {
+    win.document?.addEventListener?.(
+      "click",
+      (e) => {
+        const el = e.target?.closest?.("button, a");
+        if (!el) return;
+        const role = el.getAttribute("role");
+        const href = el.getAttribute("href") || "";
+        const text = (el.textContent || "").trim();
+        if (
+          role === "tab" ||
+          href.endsWith("/home") ||
+          el.querySelector?.('svg[data-icon="icon-logo-x"]') ||
+          /^(?:Show\s+\d+\s+post|Retry|Refresh|Try again)/i.test(text)
+        ) {
+          lastExplicitRefreshAt = Date.now();
+        }
+      },
+      { capture: true, passive: true }
+    );
+  } catch {}
+
+  function shouldBlockAutoRefresh(url, body) {
+    const opName = getHomeTimelineOp(url);
+    if (!opName) return false;
+    if (!isAutoRefreshBlocked()) return false;
+
+    const vars = parseGraphqlVariables(url, body);
+    // Infinite scroll pagination ALWAYS carries a cursor -> never block!
+    if (vars && typeof vars.cursor === "string" && vars.cursor.length > 0) {
+      return false;
+    }
+
+    // First load of this timeline or empty screen -> always allow!
+    const hasRenderedItems = Boolean(win.document?.querySelector?.("main li[data-index]"));
+    if (!loadedTimelines.has(opName) || !hasRenderedItems) {
+      loadedTimelines.add(opName);
+      return false;
+    }
+
+    // Explicit user click (tab switch, Home button, "Show N posts") -> allow!
+    if (Date.now() - lastExplicitRefreshAt < EXPLICIT_REFRESH_WINDOW_MS) {
+      return false;
+    }
+
+    // Background polling or tab-focus auto-refresh -> block cleanly!
+    return true;
+  }
+
+  function filterApiText(url, rawText) {
+    queueMicrotask(() => emitMetadata(rawText));
+    const homeOp = getHomeTimelineOp(url);
+    if (homeOp) {
+      return filterHomeTimelinePayload(rawText, homeOp, {
+        hideAds: isAdsHidden(),
+        dedupeForYou: isForYouDedupeEnabled(),
+        blockedLangs: getBlockedLangSet(),
+        priorSeen,
+        deliveredInSession,
+      });
+    }
+    return isAdsHidden() ? filterAdsPayload(rawText) : { text: rawText, modified: false };
+  }
+
+  // 0. One-shot SSR inline <script> metadata scan (catches SSR-hydrated t.co cards)
+  try {
+    const scanSsrScripts = () => {
+      const scripts = win.document?.querySelectorAll?.("script:not([src])");
+      if (!scripts) return;
+      const tco = {};
+      let found = 0;
+      const re =
+        /"(?:url|short_?url|shortUrl)"\s*:\s*"(https?:\\?\/\\?\/t\.co\\?\/[A-Za-z0-9]+)"[^}]{0,400}?"(?:expanded_?url|expandedUrl|destination_?url|destinationUrl)"\s*:\s*"(https?:\\?\/\\?\/[^"]+)"/gi;
+      for (let i = 0; i < scripts.length; i++) {
+        const text = scripts[i].textContent;
+        if (!text || !text.includes("t.co")) continue;
+        re.lastIndex = 0;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          const shortUrl = normalizeTcoUrl(m[1].replace(/\\\//g, "/"));
+          const expUrl = m[2].replace(/\\\//g, "/").replace(/\\u0026/gi, "&");
+          if (shortUrl && expUrl && !isTcoUrl(expUrl) && !tco[shortUrl]) {
+            tco[shortUrl] = expUrl;
+            found++;
+          }
+        }
+      }
+      if (found > 0) {
+        try {
+          win.postMessage({ __ct: "meta", tco, langs: {} }, win.location.origin);
+        } catch {}
+      }
+    };
+    if (win.document?.readyState === "loading") {
+      win.document.addEventListener("DOMContentLoaded", scanSsrScripts, { once: true });
+    } else if (win.document) {
+      queueMicrotask(scanSsrScripts);
+    }
+  } catch {}
+
+  // 1. Clean tracking params from the current address bar immediately (no reload)
+  try {
+    if (isPrivacyEnabled() && win.location?.href && win.history?.replaceState) {
+      const cleaned = cleanTrackingUrl(win.location.href);
+      if (cleaned && cleaned !== win.location.href) {
+        win.history.replaceState(win.history.state, "", cleaned);
+      }
+    }
+  } catch {}
+
+  // 2. Neutralize navigator.sendBeacon for telemetry endpoints
+  try {
+    const nav = win.navigator;
+    if (nav && typeof nav.sendBeacon === "function") {
+      const origBeacon = nav.sendBeacon.bind(nav);
+      nav.sendBeacon = function ctSendBeacon(url, data) {
+        if (isPrivacyEnabled() && isTelemetryUrl(String(url || ""))) {
+          return true;
+        }
+        return origBeacon(url, data);
+      };
+    }
+  } catch {}
+
+  // 3. Intercept fetch(): privacy shield + auto-refresh blocker + GraphQL pre-filter + metadata tap
+  try {
+    if (typeof win.fetch === "function") {
+      const origFetch = win.fetch.bind(win);
+      win.fetch = function ctFetch(input, init) {
+        const url = resolveRequestUrl(input);
+        const body = init?.body ?? (typeof input === "object" ? input?.body : null);
+
+        if (isPrivacyEnabled() && isTelemetryUrl(url)) {
+          return Promise.resolve(
+            new win.Response("{}", {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            })
+          );
+        }
+
+        if (shouldBlockAutoRefresh(url, body)) {
+          return Promise.resolve(
+            new win.Response(makeNoOpHomeTimelineBody(), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            })
+          );
+        }
+
+        const promise = origFetch(input, init);
+        if (!GRAPHQL_RE.test(url)) {
+          // Non-GraphQL (REST, streaming Grok replies...) never carries timeline ads:
+          // hand it to X untouched and only tap link metadata in the background
+          if (API_INSPECT_RE.test(url)) {
+            promise
+              .then((res) => {
+                if (res?.ok && (res.headers?.get?.("content-type") || "").includes("json")) {
+                  res.clone().text().then(emitMetadata).catch(() => {});
+                }
+              })
+              .catch(() => {});
+          }
+          return promise;
+        }
+
+        // Rewrite API JSON before X's code sees it: ads out (all timelines), home dedupe/lang, metadata tap
+        return promise.then(async (res) => {
+          if (!res || !res.ok) return res;
+          const ct = res.headers?.get?.("content-type") || "";
+          if (!ct.includes("json")) return res;
+          try {
+            const filtered = filterApiText(url, await res.clone().text());
+            if (!filtered.modified) return res;
+            const headers = new win.Headers(res.headers);
+            headers.delete("content-length");
+            return new win.Response(filtered.text, {
+              status: res.status,
+              statusText: res.statusText,
+              headers,
+            });
+          } catch {
+            return res;
+          }
+        });
+      };
+    }
+  } catch {}
+
+  // 4. Intercept XMLHttpRequest: privacy shield + auto-refresh blocker + GraphQL filter + metadata tap
+  try {
+    const XHR = win.XMLHttpRequest;
+    if (XHR && XHR.prototype) {
+      const origOpen = XHR.prototype.open;
+      const origSend = XHR.prototype.send;
+      const origSetHeader = XHR.prototype.setRequestHeader;
+      const origOverrideMime = XHR.prototype.overrideMimeType;
+      const origAbort = XHR.prototype.abort;
+      const rtDesc = Object.getOwnPropertyDescriptor(XHR.prototype, "responseText");
+      const rDesc = Object.getOwnPropertyDescriptor(XHR.prototype, "response");
+
+      XHR.prototype.open = function ctXhrOpen(method, url) {
+        this.__ctUrl = typeof url === "string" ? url : String(url || "");
+        this.__ctBlocked = isPrivacyEnabled() && isTelemetryUrl(this.__ctUrl);
+        this.__ctMockBody = "{}";
+        if (this.__ctBlocked) return;
+        return origOpen.apply(this, arguments);
+      };
+
+      XHR.prototype.setRequestHeader = function ctXhrSetHeader() {
+        if (this.__ctBlocked) return;
+        return origSetHeader.apply(this, arguments);
+      };
+
+      XHR.prototype.overrideMimeType = function ctXhrOverrideMime() {
+        if (this.__ctBlocked) return;
+        return origOverrideMime.apply(this, arguments);
+      };
+
+      XHR.prototype.abort = function ctXhrAbort() {
+        if (this.__ctBlocked) return;
+        return origAbort.apply(this, arguments);
+      };
+
+      XHR.prototype.send = function ctXhrSend(body) {
+        if (!this.__ctBlocked && shouldBlockAutoRefresh(this.__ctUrl, body)) {
+          this.__ctBlocked = true;
+          this.__ctMockBody = makeNoOpHomeTimelineBody();
+        }
+
+        if (this.__ctBlocked) {
+          const mockText = this.__ctMockBody || "{}";
+          try {
+            Object.defineProperty(this, "readyState", { value: 4, configurable: true });
+            Object.defineProperty(this, "status", { value: 200, configurable: true });
+            Object.defineProperty(this, "statusText", { value: "OK", configurable: true });
+            Object.defineProperty(this, "responseText", { value: mockText, configurable: true });
+            Object.defineProperty(this, "response", { value: mockText, configurable: true });
+          } catch {}
+          queueMicrotask(() => {
+            try {
+              const Evt = win.Event || Event;
+              this.dispatchEvent?.(new Evt("readystatechange"));
+              this.dispatchEvent?.(new Evt("load"));
+              this.dispatchEvent?.(new Evt("loadend"));
+            } catch {}
+          });
+          return;
+        }
+
+        // Instance getters run whenever X reads the body, regardless of listener order
+        if (this.__ctUrl && API_INSPECT_RE.test(this.__ctUrl) && rtDesc?.get && rDesc?.get) {
+          const xhr = this;
+          let cached = null;
+          const filteredText = () => {
+            const raw =
+              xhr.responseType === "json"
+                ? JSON.stringify(rDesc.get.call(xhr))
+                : rtDesc.get.call(xhr);
+            if (xhr.readyState !== 4 || xhr.status < 200 || xhr.status >= 300 || typeof raw !== "string") {
+              return raw;
+            }
+            if (cached === null) cached = filterApiText(xhr.__ctUrl, raw).text;
+            return cached;
+          };
+          try {
+            Object.defineProperty(xhr, "responseText", { get: filteredText, configurable: true });
+            Object.defineProperty(xhr, "response", {
+              configurable: true,
+              get() {
+                const type = xhr.responseType;
+                if (type === "" || type === "text") return filteredText();
+                if (type === "json" && xhr.readyState === 4) {
+                  try {
+                    return JSON.parse(filteredText());
+                  } catch {}
+                }
+                return rDesc.get.call(xhr);
+              },
+            });
+          } catch {}
+        }
+        return origSend.apply(this, arguments);
+      };
+    }
+  } catch {}
+
+  // 5. Scrub tracking params when X's native "Share -> Copy link" writes to clipboard
+  try {
+    const clip = win.navigator?.clipboard;
+    if (clip && typeof clip.writeText === "function") {
+      const origWriteText = clip.writeText.bind(clip);
+      clip.writeText = function ctWriteText(text) {
+        if (
+          isPrivacyEnabled() &&
+          typeof text === "string" &&
+          /^https?:\/\/\S+$/.test(text.trim())
+        ) {
+          return origWriteText(cleanTrackingUrl(text.trim()));
+        }
+        return origWriteText(text);
+      };
+    }
+  } catch {}
+}

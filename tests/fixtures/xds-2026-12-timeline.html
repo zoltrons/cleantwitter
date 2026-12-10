@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<!-- Anonymized structure of the Dec 2026 XDS home timeline (from a real snapshot).
+     Organic posts link to their own /status/<id> via the timestamp; ads never do. -->
+<html lang="en" data-theme="dark"><body><main><ul>
+  <!-- 0: organic post with a quoted post -->
+  <li data-index="0"><div role="link" data-href="/alice/status/1001">
+    <a aria-hidden="true" href="https://x.com/alice/status/1001" tabindex="-1"></a>
+    <article>
+      <a href="https://x.com/alice"><div dir="auto">Alice</div></a>
+      <a href="https://x.com/alice/status/1001">1h</a>
+      <div dir="auto" lang="en"><span>Hello world</span></div>
+      <a href="https://example.org/post?utm_source=x&amp;id=7" rel="noopener noreferrer" target="_blank">example.org</a>
+      <div><a href="https://x.com/bob/status/2002">quoted</a></div>
+      <div role="group">
+        <div data-engagement-action="reply"><button type="button"></button></div>
+        <a href="https://x.com/alice/status/1001/analytics">5</a>
+        <button data-engagement-action="share" type="button"></button>
+      </div>
+    </article>
+  </div></li>
+  <!-- 1: ad with "Ad from" card (twclid) and no timestamp -->
+  <li data-index="1"><div role="link" data-href="/shop/status/3003">
+    <a aria-hidden="true" href="https://x.com/shop/status/3003" tabindex="-1"></a>
+    <article>
+      <a href="https://x.com/shop"><div dir="auto">shop.example</div></a>
+      <div dir="auto" lang="tr"><span>Buy now</span></div>
+      <a href="https://shop.example/p?utm_source=x&amp;utm_medium=cpc&amp;twclid=abc" rel="noopener noreferrer" target="_blank"><div>Ad from shop.example</div></a>
+      <div role="group">
+        <div data-engagement-action="reply"><button type="button"></button></div>
+        <a href="https://x.com/shop/status/3003/analytics">9.5M</a>
+        <button data-engagement-action="share" type="button"></button>
+      </div>
+    </article>
+  </div></li>
+  <!-- 2: ad without card or twclid: only the missing timestamp gives it away -->
+  <li data-index="2"><div role="link" data-href="/brand/status/4004">
+    <a aria-hidden="true" href="https://x.com/brand/status/4004" tabindex="-1"></a>
+    <article>
+      <a href="https://x.com/brand"><div dir="auto">Brand</div></a>
+      <div dir="auto" lang="en"><span>Try our app</span></div>
+      <div role="group">
+        <div data-engagement-action="reply"><button type="button"></button></div>
+        <a href="https://x.com/brand/status/4004/analytics">2M</a>
+        <button data-engagement-action="share" type="button"></button>
+      </div>
+    </article>
+  </div></li>
+  <!-- 3: organic post still rendering (no action bar yet): must not be judged -->
+  <li data-index="3"><div role="link" data-href="/carol/status/5005">
+    <article><a href="https://x.com/carol"><div dir="auto">Carol</div></a></article>
+  </div></li>
+</ul></main></body></html>

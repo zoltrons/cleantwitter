@@ -1,0 +1,117 @@
+# CleanTwitter
+
+A fast cleaner and privacy shield for the 2026 X (twitter.com / x.com) web app. It removes ads, blocks telemetry, strips tracking parameters, and brings back the 2018–2020 Twitter look.
+
+It ships in three forms, all built from the same source:
+
+| Form | Best for | What you get |
+|---|---|---|
+| **Browser extension** (Chrome, Helium, Brave, Edge…) | Most people | Everything, with a settings popup |
+| **Userscript** (Tampermonkey, Violentmonkey) | Browsers without extension support for MV3 | Everything, settings in the userscript menu |
+| **uBlock Origin list** | People who want zero JavaScript | Network blocking, cosmetic hiding, URL cleaning |
+
+## Install
+
+### Extension
+
+Download `cleantwitter-vX.Y.Z.zip` or `.crx` from the [latest release](https://github.com/zoltrons/cleantwitter/releases/latest).
+
+- **ZIP (works everywhere):** unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
+- **CRX:** drag the file onto `chrome://extensions`. Google Chrome only accepts CRX files from the Web Store, so use the ZIP there. Other Chromium browsers may accept it, depending on their policy.
+
+### Userscript
+
+Install a userscript manager, then open
+[`userscript/cleantwitter.user.js`](https://github.com/zoltrons/cleantwitter/raw/main/userscript/cleantwitter.user.js). It updates itself from this repository.
+
+### uBlock Origin
+
+In uBlock Origin: **Dashboard → Filter lists → Import**, and paste:
+
+```
+https://github.com/zoltrons/cleantwitter/raw/main/ublock/cleantwitter-ublock.txt
+```
+
+## Features
+
+### Ads
+
+X no longer labels ads as "Promoted", so CleanTwitter finds them in two layers:
+
+1. **Network:** ads are removed from X's GraphQL responses before the page sees them. This covers Home, replies, search, profiles and lists. An entry counts as an ad if its id contains `promoted` or it carries `promotedMetadata` / `promoted_metadata`. Pagination cursors are never touched.
+2. **Page:** anything that slips through is hidden in the page. Ads are the only posts without a timestamp link to themselves. They also often carry a `twclid` click id or an "Ad from <domain>" card. Posts are only judged once fully rendered, so half-loaded posts are never hidden.
+
+Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignores zero-height rows, so `display: none` would leave large blank gaps.
+
+### Privacy
+
+- **46 network rules** block X telemetry (`jot`, `ces`, `scribe`, `attribution`, `metrics`, `client_error`, `csp_report`, `promoted_content/log`, `branch/init`, …) and ad/analytics hosts (Google, Meta, Bing, Branch, Sentry, …). Core APIs such as GraphQL, DMs, notifications and media are never blocked.
+- **No Referer to third parties.** Other sites cannot see which X page you came from. Embedded players are exempt, because YouTube refuses to play embeds without a Referer.
+- **`t.co` requests** carry no cookies and no Referer.
+- **`Sec-GPC: 1` and `DNT: 1`** are sent on every X request.
+- **Tracking parameters** (`utm_*`, `twclid`, `fbclid`, `gclid`, `ref_src`, `s`/`t` on post links, YouTube `si`, …) are stripped from the address bar, from every external link in the timeline, and from links copied with X's own **Copy link**.
+- **External links** open with `noopener noreferrer` and lose their `ping` attribute.
+- **In-page beacons** (`sendBeacon`, `fetch`, `XMLHttpRequest`) to telemetry endpoints are answered locally, so X never retries them.
+
+### Timeline
+
+- **Quick copy:** a link button on every post copies `https://x.com/<user>/status/<id>` with no tracking.
+- **No surprise refreshes:** background polling and tab-focus reloads no longer wipe the timeline. First load, infinite scroll, tab switches and manual refresh still work.
+- **For You without repeats:** posts you have already read (seen for 1.5 s, remembered for 48 hours, up to 5,000) and in-feed duplicates are hidden on For You only. At least 3 posts per batch are always kept, so the feed never runs dry.
+- **Language blocking:** hide posts in chosen languages (preset chips or any ISO 639-1 code). Posts are matched by X's own language tag, the API language, or the script used.
+- **`t.co` unshortening:** where X still uses `t.co`, links are replaced with their real destination, cleaned of trackers.
+
+### Classic look (all optional)
+
+Dim (`#15202B`), Lights Out or native theme · Twitter Blue (`#1DA1F2`) · bird logo, favicon and "Twitter" title · "Tweet" button · round avatars · system font · Grok, Premium and Creator Studio removed · view counts and paid checkmarks hidden · trends, who-to-follow, news and footer cards hidden · floating dock hidden · Zen mode (centered timeline, no sidebar).
+
+Every feature can be switched on or off in the popup. Defaults live in [`src/config.js`](src/config.js).
+
+## Development
+
+Requires [Bun](https://bun.sh).
+
+```bash
+bun install
+bun run build   # writes dist/, userscript/ and ublock/
+bun test
+```
+
+Load `dist/extension/` with **Load unpacked** to try changes.
+
+Some selector tests need a real saved x.com page. Real pages contain someone's private feed, so none is committed. Save `x.com/home` with SingleFile, then run:
+
+```bash
+CT_SNAPSHOT=/path/to/home.html bun test
+```
+
+### Layout
+
+```
+src/
+  config.js                 defaults, settings keys, URL cleaning helpers
+  page-hook.js              runs in the page: network filtering, telemetry blocking, auto-refresh guard
+  runtime.js                runs in the content script: DOM work, ads fallback, copy button, dedupe, languages
+  clean.css                 all hiding and theming, driven by <html data-ct-*> flags
+  rules-network.json        declarativeNetRequest rules
+  extension-*.js            extension entry points (background, content, page hook, popup)
+  userscript-entry.js       userscript entry point
+  extension/                manifest, popup and icons (copied as-is)
+scripts/build.ts            builds every output
+tests/                      bun tests and an anonymized DOM fixture
+userscript/, ublock/        generated, committed so they can be installed from a raw URL
+```
+
+### Releasing
+
+1. Bump `version` in `package.json`. It is the only place the version lives.
+2. Build with a signing key to also get a CRX:
+   ```bash
+   CRX_KEY=~/.config/cleantwitter/cleantwitter.pem bun run build
+   ```
+   `CHROME_BIN` can point at any Chromium binary (default: Helium). Keep the key private and backed up. The key decides the extension ID, and losing it means users must reinstall.
+3. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip` and `.crx` to a GitHub release.
+
+## License
+
+[MIT](LICENSE)

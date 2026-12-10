@@ -1,0 +1,193 @@
+// Shared default settings & pure helpers for CleanTwitter (2018-2020 Classic Edition)
+// Toggle flags map directly to <html data-ct-*> attributes for 0ms pure-CSS switching.
+
+export const DEFAULTS = Object.freeze({
+  theme: "dim",            // "dim" (#15202B) | "lights-out" (#000000) | "native"
+  classicBird: true,       // Restore Twitter Bird logo, favicon, and "Twitter" title
+  classicAccents: true,    // Restore #1DA1F2 Twitter Blue buttons, active nav, tabs, circular avatars, "Tweet" label
+  classicFont: true,       // Restore 2018-2020 system font stack (disable TwitterChirp)
+  hideGrok: true,          // Remove Grok nav, dock, "Explain this post", composer image gen
+  hidePremium: true,       // Remove Premium upsells, nav tab, Creator Studio
+  cleanNav: true,          // Remove Calls, Follow, History, Articles from left nav
+  hideAds: true,           // Collapse promoted timeline posts and promoted trends
+  hideForYou: false,       // Keep "For you" tab visible by default (opt-in to hide)
+  dedupeForYou: true,      // Prevent repeated & previously-seen tweets in "For you"
+  blockAutoRefresh: true,  // Prevent X from auto-refreshing & wiping timeline on focus/poll
+  strictPrivacy: true,     // Block telemetry/beacons/trackers, strip tracking params, no-referrer links
+  unshortenTco: true,      // Replace t.co links with original expanded URLs (cleaned of trackers)
+  quickCopy: true,         // Add 1-click clean link copy button (no ?s/&t tracking) to tweets
+  hideViews: true,         // Hide post view count / analytics icon in tweet action bar
+  hidePaidChecks: true,    // Hide paid X Premium checkmarks (keep Business & Gov badges)
+  hideAllChecks: false,    // Hide ALL verification checkmarks
+  hideDock: true,          // Hide bottom-right floating Chat/Grok dock
+  hideNews: true,          // Hide AI "Today's News" sidebar card
+  hideTrends: true,        // Hide "What's happening" / Trends sidebar card
+  hideWhoToFollow: true,   // Hide "Who to follow" sidebar card
+  hideFooter: true,        // Hide sidebar legal footer
+  hideBookmarksBtn: false, // Hide bookmark icon in tweet action bar (2018-2020 style)
+  zenMode: false,          // Hide entire right sidebar & center the 600px timeline
+  blockedLangs: [],        // ISO-639-1 language codes to hide in timeline (e.g. ["ar", "hi"])
+});
+
+export const FLAG_ATTR_MAP = Object.freeze({
+  classicBird: "data-ct-bird",
+  classicAccents: "data-ct-accents",
+  classicFont: "data-ct-font",
+  hideGrok: "data-ct-no-grok",
+  hidePremium: "data-ct-no-premium",
+  cleanNav: "data-ct-clean-nav",
+  hideAds: "data-ct-no-ads",
+  hideForYou: "data-ct-no-foryou",
+  dedupeForYou: "data-ct-dedupe-foryou",
+  blockAutoRefresh: "data-ct-no-autorefresh",
+  strictPrivacy: "data-ct-privacy",
+  unshortenTco: "data-ct-unshorten",
+  quickCopy: "data-ct-quick-copy",
+  hideViews: "data-ct-no-views",
+  hidePaidChecks: "data-ct-no-paid-checks",
+  hideAllChecks: "data-ct-no-all-checks",
+  hideDock: "data-ct-no-dock",
+  hideNews: "data-ct-no-news",
+  hideTrends: "data-ct-no-trends",
+  hideWhoToFollow: "data-ct-no-wtf",
+  hideFooter: "data-ct-no-footer",
+  hideBookmarksBtn: "data-ct-no-bookmark",
+  zenMode: "data-ct-zen",
+});
+
+export const LANGUAGE_PRESETS = Object.freeze([
+  { code: "en", label: "EN", name: "English" },
+  { code: "tr", label: "TR", name: "Turkish" },
+  { code: "ar", label: "AR", name: "Arabic" },
+  { code: "hi", label: "HI", name: "Hindi" },
+  { code: "ja", label: "JA", name: "Japanese" },
+  { code: "zh", label: "ZH", name: "Chinese" },
+  { code: "ko", label: "KO", name: "Korean" },
+  { code: "ru", label: "RU", name: "Russian" },
+  { code: "es", label: "ES", name: "Spanish" },
+  { code: "pt", label: "PT", name: "Portuguese" },
+  { code: "fr", label: "FR", name: "French" },
+  { code: "de", label: "DE", name: "German" },
+  { code: "fa", label: "FA", name: "Persian" },
+  { code: "id", label: "ID", name: "Indonesian" },
+  { code: "ur", label: "UR", name: "Urdu" },
+  { code: "th", label: "TH", name: "Thai" },
+]);
+
+export const STORAGE_KEY = "cleantwitter_settings_v1";
+export const SEEN_STORAGE_KEY = "cleantwitter_seen_foryou_v1";
+export const DNR_RULESET_ID = "telemetry_blocker";
+
+// Safe universal tracking query params (never touch search q/f/src, YouTube v, OAuth tokens, etc.)
+const UNIVERSAL_TRACKING_PARAMS = new Set([
+  "twclid",
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_term",
+  "utm_content",
+  "utm_id",
+  "utm_name",
+  "utm_reader",
+  "utm_brand",
+  "utm_pubreferrer",
+  "utm_swu",
+  "fbclid",
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "dclid",
+  "msclkid",
+  "mc_cid",
+  "mc_eid",
+  "igshid",
+  "yclid",
+  "_hsenc",
+  "_hsmi",
+  "hsctatracking",
+  "mkt_tok",
+  "ref_src",
+  "ref_url",
+  "cn",
+  "cxt",
+  "oly_anon_id",
+  "oly_enc_id",
+  "vero_id",
+  "spm",
+]);
+
+const X_HOSTS = new Set(["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"]);
+const STATUS_PATH_RE = /^\/([A-Za-z0-9_]{1,32})\/status\/(\d+)/;
+const LANG_CODE_RE = /^[a-z]{2,3}(?:-[a-z0-9]{2,4})?$/;
+
+/** Normalize and validate an array or comma-separated list of ISO language codes. */
+export function normalizeBlockedLangs(input) {
+  const list = Array.isArray(input)
+    ? input
+    : typeof input === "string"
+      ? input.split(/[\s,;]+/)
+      : [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    if (typeof raw !== "string") continue;
+    const code = raw.trim().toLowerCase();
+    if (!code || !LANG_CODE_RE.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    out.push(code);
+  }
+  return out;
+}
+
+/**
+ * Strip tracking parameters from any HTTP(S) URL without breaking functional parameters.
+ * On x.com / twitter.com /status/ URLs, also strips X's share tracking params (`s`, `t`).
+ */
+export function cleanTrackingUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return rawUrl;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return rawUrl;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return rawUrl;
+
+  const host = parsed.hostname.toLowerCase();
+  const isX = X_HOSTS.has(host);
+  const isStatus = isX && STATUS_PATH_RE.test(parsed.pathname);
+  const isYouTube = host === "youtu.be" || host.endsWith(".youtube.com") || host === "youtube.com";
+
+  let changed = false;
+  for (const key of [...parsed.searchParams.keys()]) {
+    const lower = key.toLowerCase();
+    if (
+      UNIVERSAL_TRACKING_PARAMS.has(lower) ||
+      (isStatus && (lower === "s" || lower === "t")) ||
+      (isYouTube && lower === "si")
+    ) {
+      parsed.searchParams.delete(key);
+      changed = true;
+    }
+  }
+
+  return changed ? parsed.toString() : rawUrl;
+}
+
+/** Build a canonical, zero-tracking tweet URL from a path or full URL. */
+export function canonicalTweetUrl(href) {
+  if (!href || typeof href !== "string") return null;
+  let pathname = href;
+  if (href.startsWith("http://") || href.startsWith("https://")) {
+    try {
+      const u = new URL(href);
+      if (!X_HOSTS.has(u.hostname.toLowerCase())) return null;
+      pathname = u.pathname;
+    } catch {
+      return null;
+    }
+  }
+  const m = pathname.match(STATUS_PATH_RE);
+  if (!m) return null;
+  return `https://x.com/${m[1]}/status/${m[2]}`;
+}

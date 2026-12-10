@@ -1,0 +1,3 @@
+import { installPageHooks } from "./page-hook.js";
+
+installPageHooks(window);
