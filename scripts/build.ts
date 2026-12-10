@@ -230,6 +230,7 @@ x.com,twitter.com##html:style(--x-font-brand: -apple-system, BlinkMacSystemFont,
 x.com,twitter.com##body:style(font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important;)
 x.com,twitter.com###sidebar-compose-post:style(background-color: #1da1f2 !important; color: #ffffff !important;)
 x.com,twitter.com##form:has(textarea) button[data-slot="xds-button"].bg-btn-primary:style(background-color: #1da1f2 !important; color: #ffffff !important;)
+x.com,twitter.com##form:has(textarea) button:is([data-slot="xds-button"], [data-slot="xds-menu-trigger"]):not(.bg-btn-primary):style(color: #1da1f2 !important;)
 x.com,twitter.com##[data-tab-underline="true"]:style(background-color: #1da1f2 !important;)
 x.com,twitter.com##nav[aria-label="Primary"] a:is([aria-current="page"], [data-status="active"]):style(color: #1da1f2 !important;)
 x.com,twitter.com##nav[aria-label="Primary"] a:is([aria-current="page"], [data-status="active"]) [data-label]:style(color: #1da1f2 !important;)

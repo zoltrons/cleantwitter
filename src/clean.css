@@ -157,6 +157,11 @@ html:not([data-ct-accents="0"]) form:has(textarea) button[data-slot="xds-button"
   background-color: #1a91da;
 }
 
+/* Composer toolbar icons (media, GIF, emoji, quote, more, audience, who can reply): Twitter Blue */
+html:not([data-ct-accents="0"]) form:has(textarea) button:is([data-slot="xds-button"], [data-slot="xds-menu-trigger"]):not(.bg-btn-primary) {
+  color: #1da1f2 !important;
+}
+
 /* Home composer "Post" -> "Tweet" (scoped strictly so "Reply" stays "Reply") */
 html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span {
   font-size: 0;
