@@ -1,14 +1,24 @@
 // Signs the Firefox XPI on AMO (unlisted channel) and overwrites it with the signed copy.
 // web-ext sign fails under Bun, so this talks to the AMO v5 API directly.
-// usage: bun scripts/sign-xpi.ts <issuerFile> <secretFile>   (AMO JWT issuer/secret, never committed)
+// usage: bun scripts/sign-xpi.ts [<issuerFile> <secretFile>] (defaults to macOS Keychain)
 import { createHmac, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import pkg from "../package.json";
 const [issuerFile, secretFile] = process.argv.slice(2);
 const xpi = join(import.meta.dir, "..", "dist", `cleantwitter-v${pkg.version}.xpi`);
 const guid = "cleantwitter@zoltrons.github.io";
-const iss = (await Bun.file(issuerFile).text()).trim();
-const secret = (await Bun.file(secretFile).text()).trim();
+if (!!issuerFile !== !!secretFile) throw new Error("Supply both AMO files or neither.");
+async function credential(field: "issuer" | "secret", file?: string) {
+  if (file) return (await Bun.file(file).text()).trim();
+  const service = "cleantwitter-amo-" + field;
+  const result = Bun.spawnSync([
+    "/usr/bin/security", "find-generic-password", "-a", "cleantwitter", "-s", service, "-w",
+  ], { stdout: "pipe", stderr: "pipe" });
+  if (result.exitCode !== 0 || !result.stdout.length) throw new Error("Cannot read Keychain item " + service);
+  return result.stdout.toString().trim();
+}
+const iss = await credential("issuer", issuerFile);
+const secret = await credential("secret", secretFile);
 const API = "https://addons.mozilla.org/api/v5";
 
 const b64 = (s: string | Buffer) => Buffer.from(s).toString("base64url");

@@ -115,7 +115,7 @@ userscript/, ublock/        generated, committed so they can be installed from a
    ```
    `CHROME_BIN` can point at any Chromium binary (default: Helium). Keep the key private and backed up. The key decides the extension ID, and losing it means users must reinstall.
    The build also rewrites `updates.xml` to offer the new CRX.
-3. Sign the Firefox build with your AMO API credentials (files holding the JWT issuer and secret, kept out of the repo):
+3. On macOS, run `bun scripts/sign-xpi.ts` to sign the Firefox build using the Keychain account `cleantwitter` and services `cleantwitter-amo-issuer` and `cleantwitter-amo-secret`. Alternatively, pass two files containing the AMO JWT issuer and secret. Keep them outside the repo.
 
    ```sh
    bun scripts/sign-xpi.ts ~/.config/cleantwitter/amo-issuer ~/.config/cleantwitter/amo-secret
