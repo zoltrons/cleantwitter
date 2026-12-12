@@ -46,6 +46,7 @@ async function resolveTcoCookieless(rawUrl, stripTrackers = true) {
   try {
     const res = await fetch(normalized, {
       method: "GET",
+      signal: AbortSignal.timeout(6000),
       credentials: "omit",
       referrerPolicy: "no-referrer",
       redirect: "manual",

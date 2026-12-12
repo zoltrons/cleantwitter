@@ -326,7 +326,7 @@ export function filterHomeTimelinePayload(jsonText, opName, opts) {
     if (!inst || !Array.isArray(inst.entries)) continue;
 
     const kept = [];
-    const softPriorSeen = []; // Can be restored if batch would starve below safety floor
+    const softPriorSeen = new Map(); // One rescue candidate per tweet.
     let organicKeptCount = 0;
 
     for (let j = 0; j < inst.entries.length; j++) {
@@ -353,7 +353,9 @@ export function filterHomeTimelinePayload(jsonText, opName, opts) {
         }
         // Previously seen in an earlier session -> soft-drop (respecting safety floor)
         if (priorSeen.has(meta.tweetId)) {
-          softPriorSeen.push({ entry, tweetId: meta.tweetId });
+          if (!softPriorSeen.has(meta.tweetId) && softPriorSeen.size < MIN_FORYOU_BATCH_FLOOR) {
+            softPriorSeen.set(meta.tweetId, entry);
+          }
           modified = true;
           continue;
         }
@@ -368,18 +370,15 @@ export function filterHomeTimelinePayload(jsonText, opName, opts) {
     }
 
     // Safety floor: if dropping prior-session tweets starved a batch, keep enough to stay healthy
-    if (wantDedupe && organicKeptCount < MIN_FORYOU_BATCH_FLOOR && softPriorSeen.length > 0) {
-      const needed = Math.min(MIN_FORYOU_BATCH_FLOOR - organicKeptCount, softPriorSeen.length);
-      // Insert rescued tweets before trailing cursor entries
+    if (organicKeptCount < MIN_FORYOU_BATCH_FLOOR && softPriorSeen.size) {
       let insertIdx = kept.length;
-      while (insertIdx > 0 && getEntryMeta(kept[insertIdx - 1]).isCursor) {
-        insertIdx--;
+      while (insertIdx > 0 && getEntryMeta(kept[insertIdx - 1]).isCursor) insertIdx--;
+      for (const [id, entry] of softPriorSeen) {
+        if (organicKeptCount >= MIN_FORYOU_BATCH_FLOOR) break;
+        kept.splice(insertIdx++, 0, entry);
+        deliveredInSession.add(id);
+        organicKeptCount++;
       }
-      const rescued = softPriorSeen.slice(0, needed);
-      for (let k = 0; k < rescued.length; k++) {
-        deliveredInSession.add(rescued[k].tweetId);
-      }
-      kept.splice(insertIdx, 0, ...rescued.map((r) => r.entry));
     }
 
     inst.entries = kept;

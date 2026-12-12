@@ -254,7 +254,7 @@ html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/communit
    -------------------------------------------------------------------------- */
 /* Ads are marked by runtime.js (data-ct-ad). A :has() rule here made every DOM change
    inside any post cost ~10ms of style recalc, so timeline rules use attributes only. */
-html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] {
+html:not([data-ct-no-ads="0"]) div[data-href][data-ct-ad] {
   height: 1px !important;
   min-height: 0 !important;
   max-height: 1px !important;
@@ -267,7 +267,7 @@ html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] {
   visibility: hidden !important;
 }
 
-html:not([data-ct-no-ads="0"]) li[data-index] > div[data-href][data-ct-ad] > * {
+html:not([data-ct-no-ads="0"]) div[data-href][data-ct-ad] > * {
   display: none !important;
 }
 
@@ -286,7 +286,7 @@ html[data-ct-no-foryou="1"] button[role="tab"][data-pinned-timeline="for-you"] {
 /* --------------------------------------------------------------------------
    9b. FOR YOU DEDUPLICATION (Virtualizer-safe 1px collapse — zero 540px gaps)
    -------------------------------------------------------------------------- */
-html:not([data-ct-dedupe-foryou="0"]) li[data-index] > div[data-href][data-ct-deduped="1"] {
+html:not([data-ct-dedupe-foryou="0"]) div[data-href][data-ct-deduped="1"] {
   height: 1px !important;
   min-height: 0 !important;
   max-height: 1px !important;
@@ -299,7 +299,7 @@ html:not([data-ct-dedupe-foryou="0"]) li[data-index] > div[data-href][data-ct-de
   visibility: hidden !important;
 }
 
-html:not([data-ct-dedupe-foryou="0"]) li[data-index] > div[data-href][data-ct-deduped="1"] > * {
+html:not([data-ct-dedupe-foryou="0"]) div[data-href][data-ct-deduped="1"] > * {
   display: none !important;
 }
 

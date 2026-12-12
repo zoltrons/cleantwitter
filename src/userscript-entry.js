@@ -56,6 +56,7 @@ function resolveTcoViaGM(url, strictPrivacy) {
         method: "GET",
         url,
         anonymous: true,
+        timeout: 6000,
         headers: { Referer: "" },
         onload: (res) => {
           const finalUrl = res.finalUrl && !/^https?:\/\/t\.co\//i.test(res.finalUrl)

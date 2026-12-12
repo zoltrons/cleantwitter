@@ -38,6 +38,8 @@ const CHECK_ICON_SVG =
   '<polyline points="20 6 9 17 4 12"/>' +
   "</svg>";
 
+// Public profile rows lack the virtualized home feed's data-index.
+const POST_SELECTOR = 'li[data-index] > div[data-href], div[role="article"][data-href*="/status/"]';
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
 const STATUS_ID_RE = /\/status\/(\d+)/;
 const UNTRUNCATED_URL_RE = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s…]+)?$/i;
@@ -72,7 +74,7 @@ const pendingNodes = new Set();
 // Passive metadata caches fed by page-hook.js
 const tcoMap = new Map();
 const tweetLangMap = new Map();
-const inflightTco = new Set();
+const inflightTco = new Map();
 let asyncTcoResolver = null;
 
 // For You deduplication state
@@ -96,6 +98,7 @@ function boundedMapSet(map, key, value, max = MAX_META_CACHE) {
    -------------------------------------------------------------------------- */
 export function applySettings(settings) {
   const prevBlocked = currentSettings.blockedLangs || [];
+  const privacyEnabled = currentSettings.strictPrivacy;
   const nextBlocked = normalizeBlockedLangs(settings?.blockedLangs ?? currentSettings.blockedLangs);
   currentSettings = { ...DEFAULTS, ...settings, blockedLangs: nextBlocked };
 
@@ -121,6 +124,7 @@ export function applySettings(settings) {
     }
     if (
       prevBlocked.join(",") !== nextBlocked.join(",") ||
+      (!privacyEnabled && currentSettings.strictPrivacy) ||
       currentSettings.unshortenTco ||
       currentSettings.quickCopy ||
       currentSettings.dedupeForYou
@@ -233,8 +237,8 @@ export function buildBlockedLangCss(langs) {
     // No :has() here: it made every DOM change inside a post re-run style matching.
     // Collapse to 1px (not display:none) so TanStack Virtual's ResizeObserver shrinks the row cleanly!
     const group = [
-      `li[data-index] > div[data-href][data-ct-lang="${code}"]`,
-      `li[data-index] > div[data-href][data-ct-lang^="${code}-"]`,
+      `div[data-href][data-ct-lang="${code}"]`,
+      `div[data-href][data-ct-lang^="${code}-"]`,
     ];
     for (const sel of group) {
       selectors.push(sel);
@@ -243,6 +247,7 @@ export function buildBlockedLangCss(langs) {
   }
   return (
     `${selectors.join(",\n")} {\n` +
+    `  transition: none !important;\n` +
     `  height: 1px !important;\n` +
     `  min-height: 0 !important;\n` +
     `  max-height: 1px !important;\n` +
@@ -294,11 +299,14 @@ function detectScriptLang(wrapper) {
   return null;
 }
 
-function stampWrapperLanguage(wrapper, tweetId) {
+function stampWrapperLanguage(wrapper, tweetId, refresh = false) {
   if (!wrapper || !tweetId) return;
   // Never hide the focused tweet on its own status detail page
   const dataHref = wrapper.getAttribute("data-href");
-  if (dataHref && dataHref === location.pathname) return;
+  if (dataHref && dataHref === location.pathname) {
+    wrapper.removeAttribute("data-ct-lang");
+    return;
+  }
 
   const apiLang = tweetLangMap.get(tweetId);
   if (apiLang) {
@@ -308,14 +316,19 @@ function stampWrapperLanguage(wrapper, tweetId) {
     return;
   }
 
-  if (currentSettings.blockedLangs.length === 0 || wrapper.hasAttribute("data-ct-lang")) return;
+  if (currentSettings.blockedLangs.length === 0) {
+    if (refresh) wrapper.removeAttribute("data-ct-lang");
+    return;
+  }
+  if (!refresh && wrapper.hasAttribute("data-ct-lang")) return;
   // Only post text carries [lang] on a div; UI buttons like <button lang="en"> are ignored
   const domLang = wrapper
     .querySelector('[data-testid="tweetText"][lang], div[dir="auto"][lang]')
     ?.getAttribute("lang")
     ?.toLowerCase();
   const lang = domLang || detectScriptLang(wrapper);
-  if (lang) wrapper.setAttribute("data-ct-lang", lang);
+  if (!lang) wrapper.removeAttribute("data-ct-lang");
+  else if (wrapper.getAttribute("data-ct-lang") !== lang) wrapper.setAttribute("data-ct-lang", lang);
 }
 
 /* --------------------------------------------------------------------------
@@ -326,6 +339,7 @@ function stampWrapperLanguage(wrapper, tweetId) {
 export function isAdWrapper(wrapper, tweetId) {
   if (!wrapper || !tweetId) return false;
   if (wrapper.querySelector('a[href*="twclid="], [data-icon="icon-promoted-square-fill"]')) return true;
+  if (!wrapper.parentElement?.hasAttribute("data-index")) return false;
   const article = wrapper.querySelector("article");
   // Only judge once the action bar exists, so half-rendered posts are never collapsed
   if (!article || !article.querySelector("[data-engagement-action]")) return false;
@@ -341,7 +355,10 @@ export function isAdWrapper(wrapper, tweetId) {
 function stampAd(wrapper, tweetId) {
   if (!currentSettings.hideAds) return;
   // Never hide the post on its own detail page
-  if (wrapper.getAttribute("data-href") === location.pathname) return;
+  if (wrapper.getAttribute("data-href") === location.pathname) {
+    wrapper.removeAttribute("data-ct-ad");
+    return;
+  }
   // The mark stores the post id so a recycled wrapper showing another post gets re-checked
   const mark = wrapper.getAttribute("data-ct-ad");
   if (mark === tweetId) return;
@@ -364,6 +381,16 @@ function normalizeTcoKey(rawHref) {
   const m = rawHref.match(TCO_RE);
   if (!m) return null;
   return m[0].replace(/^http:/i, "https:");
+}
+
+function validDestination(value) {
+  if (typeof value !== "string" || !/^https?:\/\//i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return !url.username && !url.password && url.hostname !== "t.co";
+  } catch {
+    return false;
+  }
 }
 
 function resolveExpandedUrl(anchor) {
@@ -411,32 +438,31 @@ export function processLinkElement(anchor) {
     const cleaned = cleanTrackingUrl(rawHref);
     if (cleaned !== rawHref) {
       // Mark the ad before its twclid marker disappears
-      const wrapper = anchor.closest("li[data-index] > div[data-href]");
+      const wrapper = anchor.closest(POST_SELECTOR);
       const adId = wrapper && extractTweetIdFromWrapper(wrapper);
-      if (adId && /[?&]twclid=/.test(rawHref) && currentSettings.hideAds) wrapper.setAttribute("data-ct-ad", adId);
+      if (adId && wrapper.getAttribute("data-href") !== location.pathname && /[?&]twclid=/.test(rawHref) && currentSettings.hideAds) wrapper.setAttribute("data-ct-ad", adId);
       anchor.setAttribute("href", cleaned);
     }
     if (anchor.getAttribute("referrerpolicy") !== "no-referrer") {
       anchor.setAttribute("referrerpolicy", "no-referrer");
     }
-    const rel = anchor.getAttribute("rel") || "";
-    if (!rel.includes("noreferrer") || !rel.includes("noopener")) {
-      anchor.setAttribute("rel", "noopener noreferrer");
-    }
+    anchor.relList.add("noopener", "noreferrer");
   }
 
   if (!currentSettings.unshortenTco) return;
   if (!TCO_RE.test(rawHref)) return;
 
   const expanded = resolveExpandedUrl(anchor);
-  if (!expanded) return;
+  if (!validDestination(expanded)) return;
 
   const finalUrl = currentSettings.strictPrivacy ? cleanTrackingUrl(expanded) : expanded;
   if (!anchor.dataset.ctOrigHref) {
     anchor.dataset.ctOrigHref = rawHref;
+    if (anchor.hasAttribute("title")) anchor.dataset.ctOrigTitle = anchor.getAttribute("title");
   }
   anchor.setAttribute("href", finalUrl);
   anchor.setAttribute("title", finalUrl);
+  anchor.dataset.ctExpandedHref = finalUrl;
   anchor.dataset.ctUnshortened = "1";
 }
 
@@ -445,7 +471,15 @@ function restoreOriginalTcoLinks() {
   for (let i = 0; i < links.length; i++) {
     const a = links[i];
     const orig = a.dataset.ctOrigHref;
-    if (orig) a.setAttribute("href", orig);
+    const expanded = a.dataset.ctExpandedHref;
+    if (orig && a.getAttribute("href") === expanded) a.setAttribute("href", orig);
+    if (a.getAttribute("title") === expanded) {
+      if (a.dataset.ctOrigTitle === undefined) a.removeAttribute("title");
+      else a.setAttribute("title", a.dataset.ctOrigTitle);
+    }
+    delete a.dataset.ctOrigTitle;
+    delete a.dataset.ctOrigHref;
+    delete a.dataset.ctExpandedHref;
     delete a.dataset.ctUnshortened;
   }
 }
@@ -476,16 +510,18 @@ export function getArticleCanonicalUrl(article) {
   return canonicalTweetUrl(location.href);
 }
 
-function copyTextToClipboard(text) {
-  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-    return navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+async function copyTextToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return fallbackCopy(text);
   }
-  return Promise.resolve(fallbackCopy(text));
 }
 
 function fallbackCopy(text) {
+  const ta = document.createElement("textarea");
   try {
-    const ta = document.createElement("textarea");
     ta.value = text;
     ta.setAttribute("readonly", "");
     ta.style.position = "fixed";
@@ -493,9 +529,12 @@ function fallbackCopy(text) {
     ta.style.pointerEvents = "none";
     document.body.appendChild(ta);
     ta.select();
-    document.execCommand("copy");
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
     ta.remove();
-  } catch {}
+  }
 }
 
 export function attachQuickCopy(article) {
@@ -531,7 +570,13 @@ export function attachQuickCopy(article) {
     e.stopPropagation();
     const cleanUrl = getArticleCanonicalUrl(article);
     if (!cleanUrl) return;
-    copyTextToClipboard(cleanUrl).then(() => {
+    copyTextToClipboard(cleanUrl).then((copied) => {
+      if (!copied) {
+        btn.removeAttribute("data-copied");
+        btn.setAttribute("aria-label", "Copy failed. Try again");
+        pill.innerHTML = COPY_ICON_SVG;
+        return;
+      }
       btn.setAttribute("data-copied", "1");
       btn.setAttribute("aria-label", "Clean link copied");
       pill.innerHTML = CHECK_ICON_SVG;
@@ -653,11 +698,12 @@ function ensureSeenObserver() {
         const id = extractTweetIdFromWrapper(wrapper);
         if (!id) continue;
 
-        if (entry.isIntersecting && wrapper.getAttribute("data-ct-deduped") !== "1") {
+        if (entry.isIntersecting && entry.intersectionRatio >= 0.5 && wrapper.getAttribute("data-ct-deduped") !== "1") {
           if (!dwellTimers.has(id) && !seenStore.has(id)) {
             const timer = setTimeout(() => {
               dwellTimers.delete(id);
-              if (wrapper.isConnected && isForYouActive()) {
+              if (wrapper.isConnected && isForYouActive() &&
+                  extractTweetIdFromWrapper(wrapper) === id && !wrapper.hasAttribute("data-ct-deduped")) {
                 markTweetSeen(id);
                 seenIntersectionObserver?.unobserve(wrapper);
               }
@@ -702,7 +748,7 @@ function evaluateForYouDedupe() {
   wasForYouActive = true;
 
   ensureSeenObserver();
-  const wrappers = document.querySelectorAll("li[data-index] > div[data-href]");
+  const wrappers = document.querySelectorAll(POST_SELECTOR);
   const liveSeenInFeed = new Set();
   const softPriorWrappers = [];
   let visibleCount = 0;
@@ -720,6 +766,8 @@ function evaluateForYouDedupe() {
       continue;
     }
 
+    liveSeenInFeed.add(id);
+
     // 2. Previously seen in a PRIOR session -> soft-collapse (subject to safety floor)
     if (previouslySeen.has(id)) {
       softPriorWrappers.push(wrapper);
@@ -729,7 +777,6 @@ function evaluateForYouDedupe() {
       continue;
     }
 
-    liveSeenInFeed.add(id);
     visibleCount++;
     if (wrapper.hasAttribute("data-ct-deduped")) {
       wrapper.removeAttribute("data-ct-deduped");
@@ -756,9 +803,9 @@ export function processSubtree(root) {
   if (!root || root.nodeType !== 1) return;
 
   // 1. Timeline item wrappers (language stamping)
-  const wrappers = root.matches?.("li[data-index] > div[data-href]")
+  const wrappers = root.matches?.(POST_SELECTOR)
     ? [root]
-    : root.querySelectorAll("li[data-index] > div[data-href]");
+    : root.querySelectorAll(POST_SELECTOR);
   for (let i = 0; i < wrappers.length; i++) {
     stampWrapper(wrappers[i]);
   }
@@ -786,32 +833,36 @@ export function processSubtree(root) {
 function flushPendingDom() {
   rafPending = false;
   if (pendingNodes.size === 0) return;
-  const batch = [...pendingNodes];
+  const batchSet = new Set(pendingNodes);
   pendingNodes.clear();
 
   let hasTimelineChange = false;
-  for (let i = 0; i < batch.length; i++) {
-    const node = batch[i];
+  for (const node of batchSet) {
     if (!node.isConnected) continue;
     if (node.classList?.contains("ct-copy-btn")) continue;
 
+    // A parent inserted in the same frame already covers all its descendants.
+    let parent = node.parentElement;
+    while (parent && !batchSet.has(parent)) parent = parent.parentElement;
+    if (parent) continue;
+
     // Fast targeted work on just the added subtree
-    const wrappers = node.matches?.("li[data-index] > div[data-href]")
+    const wrappers = node.matches?.(POST_SELECTOR)
       ? [node]
-      : node.querySelectorAll?.("li[data-index] > div[data-href]") || [];
+      : node.querySelectorAll?.(POST_SELECTOR) || [];
     if (wrappers.length > 0) {
       hasTimelineChange = true;
       for (let j = 0; j < wrappers.length; j++) stampWrapper(wrappers[j]);
     } else {
       // Late-rendered parts (action bar, card) land inside an existing post: re-check only that post
-      const outer = node.closest?.("li[data-index] > div[data-href]");
+      const outer = node.closest?.(POST_SELECTOR);
       if (outer) stampWrapper(outer);
     }
 
     if (currentSettings.quickCopy) {
-      const articles = node.matches?.("article")
-        ? [node]
-        : node.querySelectorAll?.("article") || [];
+      const parentArticle = node.closest("article");
+      if (parentArticle) attachQuickCopy(parentArticle);
+      const articles = node.querySelectorAll("article");
       for (let j = 0; j < articles.length; j++) {
         attachQuickCopy(articles[j]);
       }
@@ -840,16 +891,43 @@ function attachDomObserver() {
   domObserverTarget = target;
 
   domObserver = new MutationObserver((mutations) => {
+    // Virtualized feeds can mount a row inside rAF. Waiting for the next rAF
+    // exposes it for one paint and lets the virtualizer measure its full height.
+    const filtering = currentSettings.blockedLangs.length > 0;
+    const languageRows = new Set();
     let added = false;
     for (let i = 0; i < mutations.length; i++) {
-      const nodes = mutations[i].addedNodes;
+      const mutation = mutations[i];
+      if (mutation.type === "attributes") {
+        const row = mutation.target.closest(POST_SELECTOR);
+        if (row) languageRows.add(row);
+        if (mutation.attributeName === "data-href") {
+          const target = mutation.target;
+          if (!target.matches(POST_SELECTOR) || !extractTweetIdFromWrapper(target)) {
+            target.removeAttribute("data-ct-lang");
+          } else {
+            pendingNodes.add(target);
+            added = true;
+          }
+        }
+        continue;
+      }
+      const nodes = mutation.addedNodes;
       for (let j = 0; j < nodes.length; j++) {
         const n = nodes[j];
         if (n.nodeType !== 1) continue;
         if (n.classList?.contains("ct-copy-btn") || n.id === "cleantwitter-lang-css") continue;
+        if (filtering) {
+          const row = n.closest(POST_SELECTOR);
+          if (row) languageRows.add(row);
+          for (const child of n.querySelectorAll(POST_SELECTOR)) languageRows.add(child);
+        }
         pendingNodes.add(n);
         added = true;
       }
+    }
+    for (const row of languageRows) {
+      if (row.isConnected) stampWrapperLanguage(row, extractTweetIdFromWrapper(row), true);
     }
     if (added && !rafPending) {
       rafPending = true;
@@ -860,7 +938,12 @@ function attachDomObserver() {
     }
   });
 
-  domObserver.observe(target, { childList: true, subtree: true });
+  domObserver.observe(target, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["data-href", "lang"],
+    attributes: true,
+  });
 
   // Upgrade observer target from body -> main once SPA mounts <main>
   if (target === document.body) {
@@ -884,7 +967,7 @@ export function ingestApiMetadata(payload) {
 
   if (payload.tco && typeof payload.tco === "object") {
     for (const [k, v] of Object.entries(payload.tco)) {
-      if (k && v && !tcoMap.has(k)) {
+      if (normalizeTcoKey(k) === k && !tcoMap.has(k) && validDestination(v)) {
         boundedMapSet(tcoMap, k, v);
         tcoAdded = true;
       }
@@ -893,7 +976,7 @@ export function ingestApiMetadata(payload) {
 
   if (payload.langs && typeof payload.langs === "object") {
     for (const [id, lang] of Object.entries(payload.langs)) {
-      if (id && lang && !tweetLangMap.has(id)) {
+      if (/^\d+$/.test(id) && typeof lang === "string" && /^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(lang) && !tweetLangMap.has(id)) {
         boundedMapSet(tweetLangMap, id, lang);
         langAdded = true;
       }
@@ -910,7 +993,7 @@ export function ingestApiMetadata(payload) {
   }
 
   if (langAdded && currentSettings.blockedLangs.length > 0) {
-    const wrappers = document.querySelectorAll("li[data-index] > div[data-href]");
+    const wrappers = document.querySelectorAll(POST_SELECTOR);
     for (let i = 0; i < wrappers.length; i++) {
       stampWrapper(wrappers[i]);
     }
@@ -919,7 +1002,7 @@ export function ingestApiMetadata(payload) {
 
 function attachMessageBridge() {
   window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== location.origin) return;
     const data = event.data;
     if (!data || data.__ct !== "meta") return;
     ingestApiMetadata(data);
@@ -955,42 +1038,26 @@ function upgradeAllMatchingTco(tcoKey, expandedUrl) {
 async function resolveTcoOnDemand(tcoKey) {
   if (!tcoKey || !asyncTcoResolver) return null;
   if (tcoMap.has(tcoKey)) return tcoMap.get(tcoKey);
-  if (inflightTco.has(tcoKey)) return null;
-  inflightTco.add(tcoKey);
-  try {
-    const resolved = await asyncTcoResolver(tcoKey, Boolean(currentSettings.strictPrivacy));
-    if (resolved && !TCO_RE.test(resolved)) {
+  if (inflightTco.has(tcoKey)) return inflightTco.get(tcoKey);
+  const pending = Promise.resolve()
+    .then(() => asyncTcoResolver(tcoKey, Boolean(currentSettings.strictPrivacy)))
+    .then((resolved) => {
+      if (!validDestination(resolved)) return null;
       upgradeAllMatchingTco(tcoKey, resolved);
       return resolved;
-    }
-  } catch {} finally {
-    inflightTco.delete(tcoKey);
-  }
-  return null;
+    })
+    .catch(() => null)
+    .finally(() => inflightTco.delete(tcoKey));
+  inflightTco.set(tcoKey, pending);
+  return pending;
 }
 
 function attachLinkInteractionGuards() {
-  // 1. Pre-resolve opaque embedded card t.co links on hover (cookieless, refererless)
-  document.addEventListener(
-    "pointerenter",
-    (e) => {
-      if (!currentSettings.unshortenTco || !asyncTcoResolver) return;
-      const a = e.target?.closest?.('a[href^="https://t.co/"], a[href^="http://t.co/"]');
-      if (!a) return;
-      const key = normalizeTcoKey(a.getAttribute("href"));
-      if (key && !tcoMap.has(key)) {
-        resolveTcoOnDemand(key);
-      }
-    },
-    { capture: true, passive: true }
-  );
-
-  // 2. Prevent X card click handlers from hijacking unshortened links back to t.co,
-  //    and resolve opaque card t.co links right before opening if clicked before hover resolved
+  // Resolve opaque cards only on activation. Hovering must not disclose interest to t.co.
   document.addEventListener(
     "click",
     (e) => {
-      if (!currentSettings.unshortenTco) return;
+      if (!e.isTrusted || !currentSettings.unshortenTco) return;
       const a = e.target?.closest?.("a[href]");
       if (!a) return;
 
@@ -1081,7 +1148,18 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
     });
   }
 
+  function cleanAddressBar() {
+    if (!currentSettings.strictPrivacy) return;
+    const cleaned = cleanTrackingUrl(location.href);
+    if (cleaned !== location.href) {
+      try {
+        history.replaceState(history.state, "", cleaned);
+      } catch {}
+    }
+  }
+
   const onReady = () => {
+    cleanAddressBar();
     syncBranding();
     syncBlockedLangCss();
     attachTabSwitchListener();
@@ -1106,14 +1184,7 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
   // SPA navigation support
   const onNavigate = () => {
     fixTitle();
-    if (currentSettings.strictPrivacy && history?.replaceState) {
-      const cleaned = cleanTrackingUrl(location.href);
-      if (cleaned && cleaned !== location.href) {
-        try {
-          history.replaceState(history.state, "", cleaned);
-        } catch {}
-      }
-    }
+    cleanAddressBar();
     if (currentSettings.hideForYou) scheduleFollowingSwitch();
     setTimeout(() => {
       attachDomObserver();

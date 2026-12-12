@@ -129,7 +129,9 @@ describe("DOM ad fallback (anonymized Dec 2026 XDS fixture)", () => {
 
     const a = win.document.createElement("a");
     a.setAttribute("href", "https://shop.example/p?id=5&utm_source=x&twclid=abc");
+    a.setAttribute("rel", "nofollow");
     processLinkElement(a);
+    expect(a.relList.contains("nofollow")).toBe(true);
     expect(a.getAttribute("href")).toBe("https://shop.example/p?id=5");
     expect(a.getAttribute("referrerpolicy")).toBe("no-referrer");
   });
@@ -173,4 +175,96 @@ describe("Review fixes", () => {
     expect(strip.length).toBe(1);
     expect(strip[0].condition.resourceTypes).not.toContain("sub_frame");
   });
+});
+
+test("For You restores distinct prior tweets after fresh posts and keeps cursors", async () => {
+  const { filterHomeTimelinePayload } = await import("../src/page-hook.js");
+  const entries = [tweet("1"), tweet("1"), tweet("2"), tweet("3"), tweet("4"), { entryId: "cursor-bottom" }];
+  const raw = JSON.stringify({ data: { home: { home_timeline_urt: { instructions: [{ entries }] } } } });
+  const deliveredInSession = new Set<string>();
+  const result = filterHomeTimelinePayload(raw, "HomeTimeline", {
+    priorSeen: new Set(["1", "3", "4"]), deliveredInSession,
+  });
+  const out = JSON.parse(result.text).data.home.home_timeline_urt.instructions[0].entries;
+  expect(out.map((e: any) => e.entryId)).toEqual(["tweet-2", "tweet-1", "tweet-3", "cursor-bottom"]);
+  expect([...deliveredInSession].sort()).toEqual(["1", "2", "3"]);
+});
+
+test("DOM floor never restores a second copy of a previously seen tweet", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  const { SEEN_STORAGE_KEY } = await import("../src/config.js");
+  win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([["1001", Date.now() / 1000]]));
+  win.document.body.innerHTML = '<button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button>' +
+    '<li data-index="0"><div data-href="/user/status/1001"></div></li>'.repeat(2);
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage });
+  const { loadSeenStore, applySettings } = await import("../src/runtime.js");
+  loadSeenStore();
+  applySettings({ classicBird: false, blockedLangs: [] });
+  expect(win.document.querySelectorAll('[data-ct-deduped="1"]').length).toBe(1);
+  win.localStorage.clear();
+  loadSeenStore();
+});
+
+test("failed clipboard fallback cleans up and never reports success", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = '<div data-href="/user/status/1001"><article><button data-engagement-action="share"></button></article></div>';
+  Object.assign(globalThis, { document: win.document, navigator: { clipboard: { writeText: async () => { throw Error(); } } } });
+  win.document.execCommand = () => { throw Error(); };
+  const { attachQuickCopy } = await import("../src/runtime.js");
+  attachQuickCopy(win.document.querySelector("article"));
+  const button = win.document.querySelector(".ct-copy-btn")!;
+  button.click();
+  await Bun.sleep(0);
+  expect(button.hasAttribute("data-copied")).toBe(false);
+  expect(win.document.querySelector("textarea")).toBeNull();
+});
+
+test("turning off t.co expansion restores titles and respects replaced links", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  win.document.body.innerHTML = '<a href="https://t.co/abc" title="https://example.org/a?utm_source=x">link</a>'.repeat(2);
+  const { applySettings } = await import("../src/runtime.js");
+  const settings = { classicBird: false, dedupeForYou: false, strictPrivacy: true };
+  applySettings({ ...settings, unshortenTco: true });
+  const [first, second] = win.document.querySelectorAll("a");
+  expect(first.href).toBe("https://example.org/a");
+  second.href = "https://example.org/new";
+  second.title = "new";
+  applySettings({ ...settings, unshortenTco: false });
+  expect(first.href).toBe("https://t.co/abc");
+  expect(first.title).toBe("https://example.org/a?utm_source=x");
+  expect(second.href).toBe("https://example.org/new");
+  expect(second.title).toBe("new");
+  expect(win.document.querySelector("[data-ct-orig-href]")).toBeNull();
+  applySettings({ classicBird: false });
+});
+
+test("public profile posts and nested replies filter without hiding the focused post", async () => {
+  const win = new Window({ url: "https://x.com/example/status/8801" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const row = (id: number) => `<div role="article" data-href="/example/status/${id}">
+    <article><div dir="auto" lang="en">Hello</div><button data-engagement-action="share"></button></article>
+  </div>`;
+  win.document.body.innerHTML = `<main><ul><li>${row(8801)}</li><li><div>${row(8802)}</div></li><li>${row(8803)}</li></ul></main>`;
+  const { applySettings } = await import("../src/runtime.js");
+  applySettings({ classicBird: false, blockedLangs: ["en"] });
+  const rows = [...win.document.querySelectorAll('[role="article"]')];
+  expect(rows.map(row => row.getAttribute("data-ct-lang"))).toEqual([null, "en", "en"]);
+  expect(win.document.querySelector("[data-ct-ad]")).toBeNull();
+  applySettings({ classicBird: false, blockedLangs: [] });
+});
+
+test("metadata rejects unsafe URL schemes and credentials without poisoning later resolution", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { ingestApiMetadata } = await import("../src/runtime.js");
+  const key = "https://t.co/CTmetadata";
+  win.document.body.innerHTML = `<a href="${key}">card</a>`;
+  const link = win.document.querySelector("a")!;
+  for (const value of ["javascript:void(0)", "data:text/plain,test", "https://user@example.org", {}, null]) {
+    ingestApiMetadata({ tco: { [key]: value } });
+    expect(link.href).toBe(key);
+  }
+  ingestApiMetadata({ tco: { [key]: "https://example.org/?id=2&utm_source=x" } });
+  expect(link.href).toBe("https://example.org/?id=2");
 });
