@@ -252,6 +252,35 @@ const zipPath = join(DIST, `cleantwitter-v${VERSION}.zip`);
 rmSync(zipPath, { force: true });
 await Bun.$`cd ${EXT} && zip -r -X -q ${zipPath} . -x ".DS_Store"`;
 
+// Firefox XPI: same files, manifest swaps the service worker for an event page and drops Chrome-only keys.
+// world: "MAIN" content scripts need Firefox 128+.
+const FX = join(DIST, "extension-firefox");
+const xpiPath = join(DIST, `cleantwitter-v${VERSION}.xpi`);
+rmSync(FX, { recursive: true, force: true });
+rmSync(xpiPath, { force: true });
+cpSync(EXT, FX, { recursive: true });
+const { key: _key, update_url: _updateUrl, background: _bg, ...fxBase } = manifest;
+await Bun.write(
+  join(FX, "manifest.json"),
+  JSON.stringify(
+    {
+      ...fxBase,
+      version: VERSION,
+      background: { scripts: ["background.js"] },
+      browser_specific_settings: {
+        gecko: {
+          id: "cleantwitter@zoltrons.github.io",
+          strict_min_version: "128.0",
+          data_collection_permissions: { required: ["none"] },
+        },
+      },
+    },
+    null,
+    2
+  ) + "\n"
+);
+await Bun.$`cd ${FX} && zip -r -X -q ${xpiPath} . -x ".DS_Store"`;
+
 // Signed CRX needs a private key that must never be committed, plus any Chromium binary:
 //   CRX_KEY=~/keys/cleantwitter.pem CHROME_BIN=/path/to/chromium bun run build
 const crxKey = process.env.CRX_KEY;
@@ -285,6 +314,7 @@ await Bun.write(
 console.log(`Built CleanTwitter v${VERSION} (extension id ${appId}):`);
 console.log(`  dist/extension/                  unpacked extension`);
 console.log(`  dist/cleantwitter-v${VERSION}.zip   ${Bun.file(zipPath).size} bytes`);
+console.log(`  dist/cleantwitter-v${VERSION}.xpi   ${Bun.file(xpiPath).size} bytes (Firefox)`);
 if (crxKey) console.log(`  dist/cleantwitter-v${VERSION}.crx   ${Bun.file(crxPath).size} bytes`);
 console.log(`  userscript/cleantwitter.user.js  ${(USERSCRIPT_HEADER + userscriptBody).length} bytes`);
 console.log(`  ublock/cleantwitter-ublock.txt   ${ublockList.length} bytes`);

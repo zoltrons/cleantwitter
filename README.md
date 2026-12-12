@@ -6,7 +6,7 @@ It ships in three forms, all built from the same source:
 
 | Form | Best for | What you get |
 |---|---|---|
-| **Browser extension** (Chrome, Helium, Brave, Edge…) | Most people | Everything, with a settings popup |
+| **Browser extension** (Chrome, Helium, Brave, Edge, Firefox…) | Most people | Everything, with a settings popup |
 | **Userscript** (Tampermonkey, Violentmonkey) | Browsers without extension support for MV3 | Everything, settings in the userscript menu |
 | **uBlock Origin list** | People who want zero JavaScript | Network blocking, cosmetic hiding, URL cleaning |
 
@@ -18,6 +18,8 @@ Download `cleantwitter-vX.Y.Z.zip` or `.crx` from the [latest release](https://g
 
 - **ZIP (works everywhere):** unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
 - **CRX (auto-updates):** drag the file onto `chrome://extensions` (in Helium: `helium://extensions`). The browser then checks [`updates.xml`](updates.xml) every few hours; **Update** in Developer mode checks right away. Google Chrome only accepts CRX files from the Web Store, so use the ZIP there. Other Chromium browsers may accept it, depending on their policy.
+
+- **XPI (Firefox 128+):** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick the `.xpi` (removed on restart). For a permanent install the XPI is unsigned, so it needs Firefox Developer Edition, Nightly or ESR with `xpinstall.signatures.required` set to `false` in `about:config`, then drag it onto `about:addons`.
 
 Unpacked (ZIP) installs never auto-update. All install methods share the same extension ID, so switching keeps your settings.
 
@@ -113,7 +115,7 @@ userscript/, ublock/        generated, committed so they can be installed from a
    ```
    `CHROME_BIN` can point at any Chromium binary (default: Helium). Keep the key private and backed up. The key decides the extension ID, and losing it means users must reinstall.
    The build also rewrites `updates.xml` to offer the new CRX.
-3. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip` and `.crx` to a GitHub release. Installed CRX copies update as soon as `updates.xml` on `main` points at the uploaded file.
+3. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip`, `.xpi` and `.crx` to a GitHub release. Installed CRX copies update as soon as `updates.xml` on `main` points at the uploaded file.
 
 ## License
 
