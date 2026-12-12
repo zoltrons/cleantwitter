@@ -19,7 +19,7 @@ Download `cleantwitter-vX.Y.Z.zip` or `.crx` from the [latest release](https://g
 - **ZIP (works everywhere):** unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
 - **CRX (auto-updates):** drag the file onto `chrome://extensions` (in Helium: `helium://extensions`). The browser then checks [`updates.xml`](updates.xml) every few hours; **Update** in Developer mode checks right away. Google Chrome only accepts CRX files from the Web Store, so use the ZIP there. Other Chromium browsers may accept it, depending on their policy.
 
-- **XPI (Firefox 128+):** open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on** and pick the `.xpi` (removed on restart). For a permanent install the XPI is unsigned, so it needs Firefox Developer Edition, Nightly or ESR with `xpinstall.signatures.required` set to `false` in `about:config`, then drag it onto `about:addons`.
+- **XPI (Firefox 128+):** open the `.xpi` link in Firefox (or drag the file onto `about:addons`) and confirm. It is signed by Mozilla, so it installs on regular Firefox.
 
 Unpacked (ZIP) installs never auto-update. All install methods share the same extension ID, so switching keeps your settings.
 
@@ -115,7 +115,14 @@ userscript/, ublock/        generated, committed so they can be installed from a
    ```
    `CHROME_BIN` can point at any Chromium binary (default: Helium). Keep the key private and backed up. The key decides the extension ID, and losing it means users must reinstall.
    The build also rewrites `updates.xml` to offer the new CRX.
-3. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip`, `.xpi` and `.crx` to a GitHub release. Installed CRX copies update as soon as `updates.xml` on `main` points at the uploaded file.
+3. Sign the Firefox build with your AMO API credentials (files holding the JWT issuer and secret, kept out of the repo):
+
+   ```sh
+   bun scripts/sign-xpi.ts ~/.config/cleantwitter/amo-issuer ~/.config/cleantwitter/amo-secret
+   ```
+
+   Every release needs a new version number; AMO refuses to sign the same version twice.
+4. Commit, tag `vX.Y.Z`, and attach `dist/cleantwitter-vX.Y.Z.zip`, `.xpi` and `.crx` to a GitHub release. Installed CRX copies update as soon as `updates.xml` on `main` points at the uploaded file.
 
 ## License
 
