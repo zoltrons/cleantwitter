@@ -472,3 +472,28 @@ test("web-vitals beacon to viewer_context.json is dropped, other beacons pass", 
   win.navigator.sendBeacon("https://example.com/collect", "x");
   expect(sent).toEqual(["https://example.com/collect"]);
 });
+
+test("img and video poster load photos as WebP (both must match or each photo loads twice)", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  const win: any = new Window({ url: "https://x.com/home" });
+  Object.assign(win, { Response, Headers, fetch: async () => new Response("{}") });
+  (globalThis as any).document = win.document; // flags are read from the global document
+  installPageHooks(win);
+  const jpg = "https://pbs.twimg.com/media/AbC?format=jpg&name=small";
+  const webp = "https://pbs.twimg.com/media/AbC?format=webp&name=small";
+
+  const img = win.document.createElement("img");
+  img.setAttribute("srcset", `${jpg} 680w`);
+  img.src = jpg;
+  expect([img.getAttribute("srcset"), img.getAttribute("src")]).toEqual([`${webp} 680w`, webp]);
+
+  const video = win.document.createElement("video");
+  video.setAttribute("poster", jpg);
+  expect(video.getAttribute("poster")).toBe(webp);
+  video.setAttribute("src", jpg); // only poster is a photo on <video>
+  expect(video.getAttribute("src")).toBe(jpg);
+
+  win.document.documentElement.setAttribute("data-ct-webp", "0");
+  img.setAttribute("src", jpg);
+  expect(img.getAttribute("src")).toBe(jpg);
+});
