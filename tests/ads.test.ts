@@ -413,3 +413,62 @@ test("clearing seen posts in another tab is not undone by this tab", async () =>
   expect(JSON.parse(win.localStorage.getItem(SEEN_STORAGE_KEY)!).map((e: any) => e[0])).toEqual(["8"]);
   win.localStorage.clear();
 });
+
+test("photos switch to WebP except originals, which have no WebP variant", async () => {
+  const { webpImageUrls } = await import("../src/page-hook.js");
+  const base = "https://pbs.twimg.com/media/AbC";
+  expect(webpImageUrls(`${base}?format=jpg&name=small 680w, ${base}?format=jpg&name=large 2048w`))
+    .toBe(`${base}?format=webp&name=small 680w, ${base}?format=webp&name=large 2048w`);
+  expect(webpImageUrls(`${base}?format=jpg&name=orig`)).toBe(`${base}?format=jpg&name=orig`);
+  expect(webpImageUrls(`${base}?format=png&name=small`)).toBe(`${base}?format=png&name=small`);
+  expect(webpImageUrls("https://pbs.twimg.com/profile_images/1/a.jpg")).toBe("https://pbs.twimg.com/profile_images/1/a.jpg");
+});
+
+test("Spaces polling is answered locally unless enabled, and XHR API calls go same-origin", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  const calls: string[] = [];
+  const flags: Record<string, string> = { "data-ct-no-spaces": "1" };
+  const doc: any = {
+    readyState: "complete",
+    documentElement: { getAttribute: (n: string) => flags[n] ?? null },
+    querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {},
+  };
+  class FakeXHR {
+    opened = "";
+    open(_m: string, url: string) { this.opened = url; }
+    send() {} setRequestHeader() {} overrideMimeType() {} abort() {}
+    get responseText() { return ""; }
+    get response() { return ""; }
+  }
+  const win: any = {
+    document: doc, location: { href: "https://x.com/home", origin: "https://x.com" }, Response, Headers, XMLHttpRequest: FakeXHR,
+    fetch: async (url: string) => { calls.push(url); return new Response("{}", { headers: { "content-type": "application/json" } }); },
+  };
+  (globalThis as any).document = doc;
+  installPageHooks(win);
+
+  expect(await (await win.fetch("https://api.x.com/fleets/v1/avatar_content?user_ids=1")).json()).toEqual({ users: {}, refresh_delay_secs: 3600 });
+  expect(calls).toEqual([]);
+  flags["data-ct-no-spaces"] = "0";
+  await win.fetch("https://api.x.com/fleets/v1/fleetline?only_spaces=true");
+  expect(calls).toEqual(["https://x.com/i/api/fleets/v1/fleetline?only_spaces=true"]);
+
+  const xhr = new win.XMLHttpRequest();
+  xhr.open("GET", "https://api.x.com/1.1/flow/viewer.json");
+  expect(xhr.opened).toBe("https://x.com/i/api/1.1/flow/viewer.json");
+});
+
+test("web-vitals beacon to viewer_context.json is dropped, other beacons pass", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  const sent: string[] = [];
+  const doc: any = { readyState: "complete", documentElement: { getAttribute: () => null }, querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {} };
+  const win: any = {
+    document: doc, location: { href: "https://x.com/home", origin: "https://x.com" }, Response, Headers,
+    navigator: { sendBeacon: (url: string) => (sent.push(url), true) },
+  };
+  (globalThis as any).document = doc;
+  installPageHooks(win);
+  expect(win.navigator.sendBeacon("https://x.com/i/api/1.1/graphql/viewer_context.json", "log=1")).toBe(true);
+  win.navigator.sendBeacon("https://example.com/collect", "x");
+  expect(sent).toEqual(["https://example.com/collect"]);
+});

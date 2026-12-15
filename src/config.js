@@ -14,6 +14,8 @@ export const DEFAULTS = Object.freeze({
   dedupeForYou: true,      // Prevent repeated & previously-seen tweets in "For you"
   blockAutoRefresh: true,  // Prevent X from auto-refreshing & wiping timeline on focus/poll
   noAutoplay: true,        // Videos play only when clicked (X autoplay was ~90% of feed traffic)
+  hideSpaces: true,        // No live Spaces rings on avatars (their polling was ~1/3 of all API calls)
+  webpImages: true,        // Load timeline photos as WebP (35-43% smaller than JPEG)
   strictPrivacy: true,     // Block telemetry/beacons/trackers, strip tracking params, no-referrer links
   unshortenTco: true,      // Replace t.co links with original expanded URLs (cleaned of trackers)
   quickCopy: true,         // Add 1-click clean link copy button (no ?s/&t tracking) to tweets
@@ -42,6 +44,8 @@ export const FLAG_ATTR_MAP = Object.freeze({
   dedupeForYou: "data-ct-dedupe-foryou",
   blockAutoRefresh: "data-ct-no-autorefresh",
   noAutoplay: "data-ct-no-autoplay",
+  hideSpaces: "data-ct-no-spaces",
+  webpImages: "data-ct-webp",
   strictPrivacy: "data-ct-privacy",
   unshortenTco: "data-ct-unshorten",
   quickCopy: "data-ct-quick-copy",

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">
   <app appid="baholpdaondahnapnhiijobjaokfnjjm">
-    <updatecheck codebase="https://github.com/zoltrons/cleantwitter/releases/download/v1.4.0/cleantwitter-v1.4.0.crx" version="1.4.0" />
+    <updatecheck codebase="https://github.com/zoltrons/cleantwitter/releases/download/v1.4.1/cleantwitter-v1.4.1.crx" version="1.4.1" />
   </app>
 </gupdate>

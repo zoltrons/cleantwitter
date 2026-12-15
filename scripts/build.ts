@@ -234,9 +234,9 @@ x.com,twitter.com##[data-tab-underline="true"]:style(background-color: #1da1f2 !
 x.com,twitter.com##nav[aria-label="Primary"] a:is([aria-current="page"], [data-status="active"]):style(color: #1da1f2 !important;)
 x.com,twitter.com##nav[aria-label="Primary"] a:is([aria-current="page"], [data-status="active"]) [data-label]:style(color: #1da1f2 !important;)
 x.com,twitter.com##.x-avatar:style(border-radius: 9999px !important;)
-x.com,twitter.com##a:has(> svg[data-icon="icon-logo-x"]):style(position: relative !important; color: #1da1f2 !important;)
-x.com,twitter.com##a:has(> svg[data-icon="icon-logo-x"]) > svg[data-icon="icon-logo-x"]:style(opacity: 0 !important;)
-x.com,twitter.com##a:has(> svg[data-icon="icon-logo-x"])::before:style(content: "" !important; position: absolute !important; inset: 0 !important; margin: auto !important; width: 30px !important; height: 30px !important; background-color: #1da1f2 !important; -webkit-mask: ${BIRD_MASK_URI} center / contain no-repeat !important; mask: ${BIRD_MASK_URI} center / contain no-repeat !important; pointer-events: none !important;)
+x.com,twitter.com##a[aria-label="X"][href="/home"]:style(position: relative !important; color: #1da1f2 !important;)
+x.com,twitter.com##a[aria-label="X"][href="/home"] svg:style(opacity: 0 !important;)
+x.com,twitter.com##a[aria-label="X"][href="/home"]::before:style(content: "" !important; position: absolute !important; inset: 0 !important; margin: auto !important; width: 30px !important; height: 30px !important; background-color: #1da1f2 !important; -webkit-mask: ${BIRD_MASK_URI} center / contain no-repeat !important; mask: ${BIRD_MASK_URI} center / contain no-repeat !important; pointer-events: none !important;)
 
 ! Optional: Uncomment the 3 lines below for Zen Mode (hide entire right sidebar & center feed)
 ! x.com,twitter.com##aside

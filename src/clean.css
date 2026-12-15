@@ -99,17 +99,18 @@ html:not([data-ct-font="0"]) body {
 
 /* --------------------------------------------------------------------------
    3. CLASSIC TWITTER BLUE BIRD LOGO (PURE CSS, ZERO SVG MUTATION)
+   X's logo link: animated 240-viewBox SVG in the nav, icon-logo-x in the mobile header
    -------------------------------------------------------------------------- */
-html:not([data-ct-bird="0"]) a:has(> svg[data-icon="icon-logo-x"]) {
+html:not([data-ct-bird="0"]) a[aria-label="X"][href="/home"] {
   position: relative;
   color: #1da1f2;
 }
 
-html:not([data-ct-bird="0"]) a:has(> svg[data-icon="icon-logo-x"]) > svg[data-icon="icon-logo-x"] {
+html:not([data-ct-bird="0"]) a[aria-label="X"][href="/home"] svg {
   opacity: 0;
 }
 
-html:not([data-ct-bird="0"]) a:has(> svg[data-icon="icon-logo-x"])::before {
+html:not([data-ct-bird="0"]) a[aria-label="X"][href="/home"]::before {
   content: "";
   position: absolute;
   inset: 0;

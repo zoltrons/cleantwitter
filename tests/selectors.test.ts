@@ -43,7 +43,7 @@ beforeAll(() => {
 
 describe.skipIf(!HAS_SNAPSHOT)("2026 XDS DOM selector precision (zero false positives)", () => {
   test("Classic Twitter Bird & Tweet button targets match cleanly", () => {
-    expect(doc.querySelectorAll('a:has(> svg[data-icon="icon-logo-x"])').length).toBe(1);
+    expect(doc.querySelectorAll('a[aria-label="X"][href="/home"]').length).toBeGreaterThan(0);
     expect(doc.querySelectorAll("#sidebar-compose-post").length).toBe(1);
     expect(
       doc.querySelectorAll(

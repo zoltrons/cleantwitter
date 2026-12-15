@@ -64,6 +64,8 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 - **For You without repeats:** posts you have already read (seen for 1.5 s, remembered for 48 hours, up to 5,000) and in-feed duplicates are hidden on For You only. At least 3 posts per batch are always kept, so the feed never runs dry. Because telemetry is blocked, X cannot tell what you read, so up to 300 recently read post IDs are sent in X's own For You request (`seenTweetIds`) to stop it serving them again. Turn off **Prevent "For You" Repeats** to send none.
 - **Language blocking:** hide posts in chosen languages (preset chips or any ISO 639-1 code). Posts are matched by X's own language tag, the API language, or the script used.
 - **No video autoplay:** videos play only when you click them (autoplay was ~90% of feed traffic). Switch it off in the popup.
+- **No live Spaces rings:** the avatar rings for live Spaces are polled on every page (about a third of all API calls). They are answered locally; switch **Hide Live Spaces Rings** off to get them back.
+- **Smaller photos:** timeline photos and video thumbnails load as WebP, 35–43% smaller than JPEG. Originals (`name=orig`) stay JPEG because X has no WebP version of them.
 - **Faster API calls:** requests go to `x.com/i/api` instead of `api.x.com`, which skips the CORS preflight (an extra round trip of about 270 ms). If X ever drops that route, CleanTwitter falls back to `api.x.com` on its own.
 - **`t.co` unshortening:** where X still uses `t.co`, links are replaced with their real destination, cleaned of trackers.
 

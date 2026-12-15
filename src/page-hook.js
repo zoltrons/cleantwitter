@@ -58,10 +58,18 @@ const HIDDEN_WIDGET_OPS = {
   sportsRailScoresFollowsQuery: "hideTrends",
   usePremiumPaywallOnLoadMutation: "hidePremium",
 };
+// Live Spaces rings on avatars: polled on every page, answered locally with "nothing live"
+const SPACES_POLL_RE = /\/fleets\/v1\/(avatar_content|fleetline)(?:[/?#]|$)/;
+const SPACES_EMPTY = {
+  avatar_content: '{"users":{},"refresh_delay_secs":3600}',
+  fleetline: '{"hydrated_threads":[],"refresh_delay_secs":3600,"threads":[]}',
+};
 const GRAPHQL_OP_RE = /\/graphql\/[^/?#]+\/([A-Za-z]+)(?:[/?#]|$)/;
 const AUTOPLAY_PREFS_RE = /\/graphql\/[^/?#]+\/(?:videoPreferencesQuery|autoplaySettingsQuery)(?:[/?#]|$)/i;
 const HOME_TIMELINE_RE = /(?:\/i\/api)?\/graphql\/[^/?#]+\/(HomeTimeline|HomeLatestTimeline)(?:[/?#]|$)/i;
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
+// X beacons web-vitals logs ("perftown") with an ads impression id here; beacon-only, so data calls stay safe
+const BEACON_TELEMETRY_RE = /\/1\.1\/graphql\/viewer_context\.json/i;
 const SEEN_TTL_SEC = 48 * 60 * 60; // 48 hours
 const MIN_FORYOU_BATCH_FLOOR = 3; // Never starve For You batch below 3 organic tweets
 const EXPLICIT_REFRESH_WINDOW_MS = 2500;
@@ -221,6 +229,14 @@ export function forceAutoplayOff(jsonText) {
 }
 
 /** api.x.com is cross-origin to x.com, so every new URL pays a CORS preflight (~270ms measured). */
+/** pbs.twimg.com photos as WebP (35-43% smaller measured); "orig" has no WebP variant (404). */
+export function webpImageUrls(value) {
+  if (typeof value !== "string" || !value.includes("pbs.twimg.com/media/")) return value;
+  return value.replace(/https:\/\/pbs\.twimg\.com\/media\/[^\s,]+/g, (url) =>
+    /[?&]name=orig(?:&|$)/.test(url) ? url : url.replace(/([?&])format=jpg(?=&|$)/, "$1format=webp")
+  );
+}
+
 export function sameOriginApiUrl(url) {
   return typeof url === "string" && API_HOST_RE.test(url) ? url.replace(API_HOST_RE, "https://x.com/i/api/") : null;
 }
@@ -617,6 +633,7 @@ export function installPageHooks(win = window) {
   const deliveredInSession = new Set();
   const loadedTimelines = new Set();
   let lastExplicitRefreshAt = 0;
+  let sameOriginApi = win.location?.origin === "https://x.com"; // off for the session once /i/api is gone
 
   // Listen for clear-seen command from isolated runtime / popup
   try {
@@ -747,7 +764,7 @@ export function installPageHooks(win = window) {
     if (nav && typeof nav.sendBeacon === "function") {
       const origBeacon = nav.sendBeacon.bind(nav);
       nav.sendBeacon = function ctSendBeacon(url, data) {
-        if (isPrivacyEnabled() && isTelemetryUrl(String(url || ""))) {
+        if (isPrivacyEnabled() && (isTelemetryUrl(String(url || "")) || BEACON_TELEMETRY_RE.test(String(url || "")))) {
           return true;
         }
         return origBeacon(url, data);
@@ -759,7 +776,6 @@ export function installPageHooks(win = window) {
   try {
     if (typeof win.fetch === "function") {
       const origFetch = win.fetch.bind(win);
-      let sameOriginApi = win.location?.origin === "https://x.com";
       const fetchApi = (input, init) => {
         const local = sameOriginApi && sameOriginApiUrl(input);
         if (!local) return origFetch(input, init);
@@ -789,6 +805,13 @@ export function installPageHooks(win = window) {
               status: 200,
               headers: { "content-type": "application/json" },
             })
+          );
+        }
+
+        const spacesPoll = SPACES_POLL_RE.exec(url)?.[1];
+        if (spacesPoll && getBoolFlag(FLAG_ATTR_MAP.hideSpaces, "hideSpaces", true)) {
+          return Promise.resolve(
+            new win.Response(SPACES_EMPTY[spacesPoll], { status: 200, headers: { "content-type": "application/json" } })
           );
         }
 
@@ -859,6 +882,12 @@ export function installPageHooks(win = window) {
         this.__ctBlocked = isPrivacyEnabled() && isTelemetryUrl(this.__ctUrl);
         this.__ctMockBody = "{}";
         if (this.__ctBlocked) return;
+        const local = sameOriginApi && sameOriginApiUrl(this.__ctUrl);
+        if (local) {
+          const args = [...arguments];
+          args[1] = local;
+          return origOpen.apply(this, args);
+        }
         return origOpen.apply(this, arguments);
       };
 
@@ -937,6 +966,33 @@ export function installPageHooks(win = window) {
         }
         return origSend.apply(this, arguments);
       };
+    }
+  } catch {}
+
+  // 4b. Photos as WebP. Only <img> and <video> (whose poster repeats the thumbnail, so both
+  // must match or the photo loads twice) are patched; no other element pays for it.
+  try {
+    const origSetAttribute = win.Element?.prototype?.setAttribute;
+    const webp = (value) =>
+      getBoolFlag(FLAG_ATTR_MAP.webpImages, "webpImages", true) ? webpImageUrls(String(value)) : value;
+    for (const [proto, props] of [
+      [win.HTMLImageElement?.prototype, ["src", "srcset"]],
+      [win.HTMLVideoElement?.prototype, ["poster"]],
+    ]) {
+      if (!proto || !origSetAttribute) continue;
+      proto.setAttribute = function ctMediaSetAttribute(name, value) {
+        return origSetAttribute.call(this, name, props.includes(name) ? webp(value) : value);
+      };
+      for (const prop of props) {
+        const desc = Object.getOwnPropertyDescriptor(proto, prop);
+        if (!desc?.set) continue;
+        Object.defineProperty(proto, prop, {
+          ...desc,
+          set(value) {
+            desc.set.call(this, webp(value));
+          },
+        });
+      }
     }
   } catch {}
 

@@ -94,6 +94,8 @@ if (typeof GM_registerMenuCommand === "function") {
     ["quickCopy", "Quick Clean Copy Button"],
     ["blockAutoRefresh", "Block Auto-Refresh"],
     ["noAutoplay", "No Video Autoplay"],
+    ["hideSpaces", "Hide Live Spaces Rings"],
+    ["webpImages", "Load Photos as WebP"],
     ["dedupeForYou", "Prevent For You Repeats"],
     ["hideForYou", "Hide For You Tab (Following Only)"],
     ["classicBird", "Twitter Bird & Title"],
