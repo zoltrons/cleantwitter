@@ -14,6 +14,7 @@
    ========================================================================== */
 
 import {
+  FLAG_ATTR_MAP,
   SEEN_STORAGE_KEY,
   STORAGE_KEY,
   cleanTrackingUrl,
@@ -48,6 +49,17 @@ const ENTRY_ARRAY_KEYS = new Set(["entries", "items", "moduleItems", "module_ite
 
 const API_INSPECT_RE = /(?:\/i\/api)?\/(?:graphql|1\.1|2)\//i;
 const GRAPHQL_RE = /(?:\/i\/api)?\/graphql\//i;
+const API_HOST_RE = /^https:\/\/api\.x\.com\/(?=(?:graphql|1\.1|2|fleets)\/)/;
+// Sidebar cards CleanTwitter hides anyway: answer locally instead of paying a round trip + render.
+// grokTabEducationQuery refetches in a loop and exploreSidebarQuery shows an empty card, so both stay live.
+const HIDDEN_WIDGET_OPS = {
+  newsSidebarQuery: "hideNews",
+  whoToFollowListQuery: "hideWhoToFollow",
+  sportsRailScoresFollowsQuery: "hideTrends",
+  usePremiumPaywallOnLoadMutation: "hidePremium",
+};
+const GRAPHQL_OP_RE = /\/graphql\/[^/?#]+\/([A-Za-z]+)(?:[/?#]|$)/;
+const AUTOPLAY_PREFS_RE = /\/graphql\/[^/?#]+\/(?:videoPreferencesQuery|autoplaySettingsQuery)(?:[/?#]|$)/i;
 const HOME_TIMELINE_RE = /(?:\/i\/api)?\/graphql\/[^/?#]+\/(HomeTimeline|HomeLatestTimeline)(?:[/?#]|$)/i;
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
 const SEEN_TTL_SEC = 48 * 60 * 60; // 48 hours
@@ -109,6 +121,10 @@ function isAutoRefreshBlocked() {
   return getBoolFlag("data-ct-no-autorefresh", "blockAutoRefresh", true);
 }
 
+function isAutoplayBlocked() {
+  return getBoolFlag("data-ct-no-autoplay", "noAutoplay", true);
+}
+
 function isAdsHidden() {
   return getBoolFlag("data-ct-no-ads", "hideAds", true);
 }
@@ -168,6 +184,51 @@ export function parseGraphqlVariables(url, body) {
   } catch {}
 
   return null;
+}
+
+/**
+ * X learns what you've already read from impression telemetry, which the privacy shield blocks,
+ * so For You keeps re-serving the same posts. Report the dwell-confirmed seen IDs in the
+ * request's own `seenTweetIds` instead (newest last; server excludes them).
+ */
+export function addSeenTweetIds(body, seenIds) {
+  if (typeof body !== "string" || seenIds.length === 0) return body;
+  try {
+    const parsed = JSON.parse(body);
+    const vars = parsed?.variables;
+    if (!vars || typeof vars !== "object") return body;
+    const own = Array.isArray(vars.seenTweetIds) ? vars.seenTweetIds : [];
+    // shortcut: 300 IDs verified to work live (Dec 2026); raise only if X starts accepting/needing more
+    vars.seenTweetIds = [...new Set([...own, ...seenIds.slice(-300)])];
+    return JSON.stringify(parsed);
+  } catch {
+    return body;
+  }
+}
+
+/** X reads viewer.data_saver_preferences.video_autoplay ("Always" | "Off" | "WiFiOnly"); force "Off". */
+export function forceAutoplayOff(jsonText) {
+  try {
+    const root = JSON.parse(jsonText);
+    if (!root?.data || typeof root.data !== "object") return { text: jsonText, modified: false };
+    const viewer = root.data.viewer && typeof root.data.viewer === "object" ? root.data.viewer : {};
+    viewer.data_saver_preferences = { enabled: false, ...viewer.data_saver_preferences, video_autoplay: "Off" };
+    root.data.viewer = viewer;
+    return { text: JSON.stringify(root), modified: true };
+  } catch {
+    return { text: jsonText, modified: false };
+  }
+}
+
+/** api.x.com is cross-origin to x.com, so every new URL pays a CORS preflight (~270ms measured). */
+export function sameOriginApiUrl(url) {
+  return typeof url === "string" && API_HOST_RE.test(url) ? url.replace(API_HOST_RE, "https://x.com/i/api/") : null;
+}
+
+/** Setting key that hides the card this GraphQL query feeds, or null. */
+export function hiddenWidgetFlag(url) {
+  const op = typeof url === "string" && GRAPHQL_OP_RE.exec(url)?.[1];
+  return (op && Object.hasOwn(HIDDEN_WIDGET_OPS, op) && HIDDEN_WIDGET_OPS[op]) || null;
 }
 
 export function getHomeTimelineOp(url) {
@@ -620,6 +681,7 @@ export function installPageHooks(win = window) {
 
   function filterApiText(url, rawText) {
     queueMicrotask(() => emitMetadata(rawText));
+    if (AUTOPLAY_PREFS_RE.test(url)) return isAutoplayBlocked() ? forceAutoplayOff(rawText) : { text: rawText, modified: false };
     const homeOp = getHomeTimelineOp(url);
     if (homeOp) {
       return filterHomeTimelinePayload(rawText, homeOp, {
@@ -697,6 +759,17 @@ export function installPageHooks(win = window) {
   try {
     if (typeof win.fetch === "function") {
       const origFetch = win.fetch.bind(win);
+      let sameOriginApi = win.location?.origin === "https://x.com";
+      const fetchApi = (input, init) => {
+        const local = sameOriginApi && sameOriginApiUrl(input);
+        if (!local) return origFetch(input, init);
+        return origFetch(local, init).then((res) => {
+          // A missing route answers with HTML; a JSON 404 is a real API answer and stays
+          if (res.status !== 404 || (res.headers.get("content-type") || "").includes("json")) return res;
+          sameOriginApi = false; // X stopped serving /i/api: use api.x.com for the rest of the session
+          return origFetch(input, init);
+        });
+      };
       win.fetch = function ctFetch(input, init) {
         const url = resolveRequestUrl(input);
         const body = init?.body ?? (typeof input === "object" ? input?.body : null);
@@ -719,7 +792,18 @@ export function installPageHooks(win = window) {
           );
         }
 
-        const promise = origFetch(input, init);
+        const widgetKey = hiddenWidgetFlag(url);
+        if (widgetKey && getBoolFlag(FLAG_ATTR_MAP[widgetKey], widgetKey, true)) {
+          return Promise.resolve(
+            new win.Response('{"data":{}}', { status: 200, headers: { "content-type": "application/json" } })
+          );
+        }
+
+        if (typeof init?.body === "string" && getHomeTimelineOp(url) === "HomeTimeline" && isForYouDedupeEnabled()) {
+          init = { ...init, body: addSeenTweetIds(init.body, [...loadPriorSeenSnapshot()]) };
+        }
+
+        const promise = fetchApi(input, init);
         if (!GRAPHQL_RE.test(url)) {
           // Non-GraphQL (REST, streaming Grok replies...) never carries timeline ads:
           // hand it to X untouched and only tap link metadata in the background

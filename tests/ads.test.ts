@@ -190,6 +190,19 @@ test("For You restores distinct prior tweets after fresh posts and keeps cursors
   expect([...deliveredInSession].sort()).toEqual(["1", "2", "3"]);
 });
 
+test("For You requests report dwell-seen IDs in seenTweetIds without dropping X's own", async () => {
+  const { addSeenTweetIds } = await import("../src/page-hook.js");
+  const body = JSON.stringify({ queryId: "q", variables: { cursor: "c", seenTweetIds: ["9"] } });
+  const ids = Array.from({ length: 400 }, (_, i) => String(i));
+  const vars = JSON.parse(addSeenTweetIds(body, ["9", ...ids])).variables;
+  expect(vars.seenTweetIds[0]).toBe("9");
+  expect(vars.seenTweetIds.length).toBe(301);
+  expect(vars.seenTweetIds.at(-1)).toBe("399");
+  expect(vars.cursor).toBe("c");
+  expect(addSeenTweetIds("not json", ids)).toBe("not json");
+  expect(addSeenTweetIds(body, [])).toBe(body);
+});
+
 test("DOM floor never restores a second copy of a previously seen tweet", async () => {
   const win = new Window({ url: "https://x.com/home" });
   const { SEEN_STORAGE_KEY } = await import("../src/config.js");
@@ -267,4 +280,136 @@ test("metadata rejects unsafe URL schemes and credentials without poisoning late
   }
   ingestApiMetadata({ tco: { [key]: "https://example.org/?id=2&utm_source=x" } });
   expect(link.href).toBe("https://example.org/?id=2");
+});
+
+test("autoplay preference is forced off while keeping X's own data-saver flag", async () => {
+  const { forceAutoplayOff } = await import("../src/page-hook.js");
+  const prefs = (t: string) => JSON.parse(forceAutoplayOff(t).text).data.viewer.data_saver_preferences;
+  expect(prefs('{"data":{"viewer":{}}}')).toEqual({ enabled: false, video_autoplay: "Off" });
+  expect(prefs('{"data":{"viewer":{"data_saver_preferences":{"enabled":true,"video_autoplay":"Always"}}}}'))
+    .toEqual({ enabled: true, video_autoplay: "Off" });
+  expect(forceAutoplayOff('{"errors":[]}').modified).toBe(false);
+});
+
+test("API calls move same-origin and hidden sidebar queries are recognised", async () => {
+  const { sameOriginApiUrl, hiddenWidgetFlag } = await import("../src/page-hook.js");
+  expect(sameOriginApiUrl("https://api.x.com/graphql/abc/HomeTimeline?x=1")).toBe("https://x.com/i/api/graphql/abc/HomeTimeline?x=1");
+  expect(sameOriginApiUrl("https://api.x.com/1.1/hashflags.json")).toBe("https://x.com/i/api/1.1/hashflags.json");
+  expect(sameOriginApiUrl("https://api.x.com/live_pipeline/events")).toBeNull();
+  expect(sameOriginApiUrl("https://video.twimg.com/a.mp4")).toBeNull();
+  expect(hiddenWidgetFlag("https://api.x.com/graphql/q/newsSidebarQuery?v=1")).toBe("hideNews");
+  expect(hiddenWidgetFlag("https://api.x.com/graphql/q/grokTabEducationQuery")).toBeNull();
+  expect(hiddenWidgetFlag("https://api.x.com/graphql/q/constructor")).toBeNull();
+});
+
+test("same-origin API falls back to api.x.com only when the /i/api route is gone; hidden cards never hit the network", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  const calls: string[] = [];
+  let routeGone = false;
+  const flags: Record<string, string> = { "data-ct-no-news": "1", "data-ct-no-wtf": "0" };
+  const doc: any = {
+    readyState: "complete",
+    documentElement: { getAttribute: (n: string) => flags[n] ?? null },
+    querySelector: () => null, querySelectorAll: () => [], addEventListener: () => {},
+  };
+  const win: any = {
+    document: doc, location: { href: "https://x.com/home", origin: "https://x.com" }, Response, Headers,
+    fetch: async (url: string) => {
+      calls.push(url);
+      if (url.startsWith("https://x.com/i/api/1.1/missing")) return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
+      if (routeGone && url.startsWith("https://x.com/i/api/")) return new Response("<html>", { status: 404, headers: { "content-type": "text/html" } });
+      return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+    },
+  };
+  (globalThis as any).document = doc; // flags are read from the global document
+  installPageHooks(win);
+
+  await win.fetch("https://api.x.com/graphql/q/viewerQuery", { method: "POST", body: "{}" });
+  expect(calls).toEqual(["https://x.com/i/api/graphql/q/viewerQuery"]);
+
+  // A real JSON 404 is X's answer: returned as-is, no retry, same-origin stays on
+  expect((await win.fetch("https://api.x.com/1.1/missing.json")).status).toBe(404);
+  await win.fetch("https://api.x.com/1.1/ok.json");
+  expect(calls.slice(1)).toEqual(["https://x.com/i/api/1.1/missing.json", "https://x.com/i/api/1.1/ok.json"]);
+
+  // Route gone (HTML 404): retried once on api.x.com, then api.x.com for the rest of the session
+  routeGone = true;
+  calls.length = 0;
+  expect((await win.fetch("https://api.x.com/1.1/a.json")).status).toBe(200);
+  await win.fetch("https://api.x.com/1.1/b.json");
+  expect(calls).toEqual(["https://x.com/i/api/1.1/a.json", "https://api.x.com/1.1/a.json", "https://api.x.com/1.1/b.json"]);
+
+  // Hidden card is answered locally; a card the user shows still goes out
+  calls.length = 0;
+  expect(await (await win.fetch("https://api.x.com/graphql/q/newsSidebarQuery")).json()).toEqual({ data: {} });
+  await win.fetch("https://api.x.com/graphql/q/whoToFollowListQuery");
+  expect(calls).toEqual(["https://api.x.com/graphql/q/whoToFollowListQuery"]);
+});
+
+test("History nav (X's Bookmarks + Likes) is never hidden", () => {
+  for (const file of ["src/clean.css", "scripts/build.ts", "ublock/cleantwitter-ublock.txt"]) {
+    expect(readFileSync(join(import.meta.dir, "..", file), "utf8")).not.toContain("/i/history");
+  }
+});
+
+test("seen store merges reads from other tabs instead of overwriting them, newest last", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage });
+  const { SEEN_STORAGE_KEY } = await import("../src/config.js");
+  const { loadSeenStore, markTweetSeen, flushSeenStore } = await import("../src/runtime.js");
+  const now = Math.floor(Date.now() / 1000);
+  win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([["1", now - 50]]));
+  loadSeenStore(); // this tab opened earlier
+  // another tab saves its reads after this tab loaded
+  win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([["1", now - 50], ["2", now - 10]]));
+  markTweetSeen("3");
+  flushSeenStore();
+  const ids = JSON.parse(win.localStorage.getItem(SEEN_STORAGE_KEY)!).map((e: any) => e[0]);
+  expect(ids).toEqual(["1", "2", "3"]);
+  win.localStorage.clear();
+  loadSeenStore();
+});
+
+test("rows removed from the feed are unobserved so they can be garbage collected", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  const observed = new Set<any>();
+  class FakeIO { observe(el: any) { observed.add(el); } unobserve(el: any) { observed.delete(el); } }
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage, IntersectionObserver: FakeIO });
+  win.document.body.innerHTML = '<button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button><main>' +
+    '<li data-index="0"><div data-href="/u/status/11"></div></li><li data-index="1"><div data-href="/u/status/12"></div></li></main>';
+  const { applySettings, processSubtree } = await import("../src/runtime.js");
+  applySettings({ classicBird: false, dedupeForYou: true, blockedLangs: [] });
+  expect(observed.size).toBe(2);
+  win.document.querySelector('li[data-index="0"]')!.remove();
+  processSubtree(win.document.querySelector("main"));
+  expect([...observed].map((el) => el.getAttribute("data-href"))).toEqual(["/u/status/12"]);
+  delete (globalThis as any).IntersectionObserver;
+});
+
+test("every x.com/i/api telemetry block has its api.x.com twin", () => {
+  const rules = JSON.parse(readFileSync(join(import.meta.dir, "..", "src/rules-network.json"), "utf8"));
+  const filters = new Set(rules.filter((r: any) => r.action.type === "block").map((r: any) => r.condition.urlFilter));
+  const missing = [...filters]
+    .filter((f: any) => f?.startsWith("||x.com/i/api/"))
+    .map((f: any) => f.replace("||x.com/i/api/", "||api.x.com/"))
+    .filter((twin) => !filters.has(twin));
+  expect(missing).toEqual([]);
+});
+
+test("clearing seen posts in another tab is not undone by this tab", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage });
+  const { SEEN_STORAGE_KEY } = await import("../src/config.js");
+  Object.assign(globalThis, { MutationObserver: win.MutationObserver, history: win.history });
+  const { bootRuntime, markTweetSeen, flushSeenStore, getSeenCount } = await import("../src/runtime.js");
+  bootRuntime(null, null);
+  markTweetSeen("7");
+  flushSeenStore();
+  win.localStorage.removeItem(SEEN_STORAGE_KEY); // the other tab's "Clear seen"
+  win.dispatchEvent(new win.StorageEvent("storage", { key: SEEN_STORAGE_KEY, newValue: null }));
+  expect(getSeenCount()).toBe(0);
+  markTweetSeen("8");
+  flushSeenStore();
+  expect(JSON.parse(win.localStorage.getItem(SEEN_STORAGE_KEY)!).map((e: any) => e[0])).toEqual(["8"]);
+  win.localStorage.clear();
 });

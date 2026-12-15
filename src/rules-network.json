@@ -866,5 +866,176 @@
         "other"
       ]
     }
+  },
+  {
+    "id": 47,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/2/jot/",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 48,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/ces/",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 49,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/telemetry/",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 50,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/metrics/",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 51,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/client_error/",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 52,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/scribe",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 53,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/branch/init.json",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 54,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/onboarding/attribution",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
+  },
+  {
+    "id": 55,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||api.x.com/1.1/csp_report",
+      "initiatorDomains": [
+        "x.com",
+        "twitter.com"
+      ],
+      "resourceTypes": [
+        "xmlhttprequest",
+        "ping",
+        "other"
+      ]
+    }
   }
 ]

@@ -1,6 +1,6 @@
 {
   "name": "cleantwitter",
-  "version": "1.3.3",
+  "version": "1.4.0",
   "private": true,
   "description": "X/Twitter cleaner and privacy shield: ad blocking, telemetry blocking, tracking-param stripping and the 2018-2020 Twitter look. Ships as a Chrome MV3 extension, a userscript and a uBlock Origin list.",
   "scripts": {

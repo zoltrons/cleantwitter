@@ -93,6 +93,7 @@ if (typeof GM_registerMenuCommand === "function") {
     ["unshortenTco", "Replace t.co Links"],
     ["quickCopy", "Quick Clean Copy Button"],
     ["blockAutoRefresh", "Block Auto-Refresh"],
+    ["noAutoplay", "No Video Autoplay"],
     ["dedupeForYou", "Prevent For You Repeats"],
     ["hideForYou", "Hide For You Tab (Following Only)"],
     ["classicBird", "Twitter Bird & Title"],

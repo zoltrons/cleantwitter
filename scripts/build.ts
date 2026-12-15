@@ -178,7 +178,6 @@ x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/jf/creators/studio"]
 x.com,twitter.com##aside section:has(a[href*="/i/premium_sign_up"])
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/calls"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/connect_people"]
-x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/history"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/compose/articles"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/verified-orgs"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/communitynotes"]
@@ -259,7 +258,7 @@ const xpiPath = join(DIST, `cleantwitter-v${VERSION}.xpi`);
 rmSync(FX, { recursive: true, force: true });
 rmSync(xpiPath, { force: true });
 cpSync(EXT, FX, { recursive: true });
-const { key: _key, update_url: _updateUrl, background: _bg, ...fxBase } = manifest;
+const { key: _key, update_url: _updateUrl, background: _bg, minimum_chrome_version: _minChrome, ...fxBase } = manifest;
 await Bun.write(
   join(FX, "manifest.json"),
   JSON.stringify(

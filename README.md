@@ -49,7 +49,7 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 
 ### Privacy
 
-- **46 network rules** block X telemetry (`jot`, `ces`, `scribe`, `attribution`, `metrics`, `client_error`, `csp_report`, `promoted_content/log`, `branch/init`, …) and ad/analytics hosts (Google, Meta, Bing, Branch, Sentry, …). Core APIs such as GraphQL, DMs, notifications and media are never blocked.
+- **55 network rules** block X telemetry (`jot`, `ces`, `scribe`, `attribution`, `metrics`, `client_error`, `csp_report`, `promoted_content/log`, `branch/init`, …) and ad/analytics hosts (Google, Meta, Bing, Branch, Sentry, …). Core APIs such as GraphQL, DMs, notifications and media are never blocked.
 - **No Referer to third parties.** Other sites cannot see which X page you came from. Embedded players are exempt, because YouTube refuses to play embeds without a Referer.
 - **`t.co` requests** carry no cookies and no Referer.
 - **`Sec-GPC: 1` and `DNT: 1`** are sent on every X request.
@@ -61,8 +61,10 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 
 - **Quick copy:** a link button on every post copies `https://x.com/<user>/status/<id>` with no tracking.
 - **No surprise refreshes:** background polling and tab-focus reloads no longer wipe the timeline. First load, infinite scroll, tab switches and manual refresh still work.
-- **For You without repeats:** posts you have already read (seen for 1.5 s, remembered for 48 hours, up to 5,000) and in-feed duplicates are hidden on For You only. At least 3 posts per batch are always kept, so the feed never runs dry.
+- **For You without repeats:** posts you have already read (seen for 1.5 s, remembered for 48 hours, up to 5,000) and in-feed duplicates are hidden on For You only. At least 3 posts per batch are always kept, so the feed never runs dry. Because telemetry is blocked, X cannot tell what you read, so up to 300 recently read post IDs are sent in X's own For You request (`seenTweetIds`) to stop it serving them again. Turn off **Prevent "For You" Repeats** to send none.
 - **Language blocking:** hide posts in chosen languages (preset chips or any ISO 639-1 code). Posts are matched by X's own language tag, the API language, or the script used.
+- **No video autoplay:** videos play only when you click them (autoplay was ~90% of feed traffic). Switch it off in the popup.
+- **Faster API calls:** requests go to `x.com/i/api` instead of `api.x.com`, which skips the CORS preflight (an extra round trip of about 270 ms). If X ever drops that route, CleanTwitter falls back to `api.x.com` on its own.
 - **`t.co` unshortening:** where X still uses `t.co`, links are replaced with their real destination, cleaned of trackers.
 
 ### Classic look (all optional)

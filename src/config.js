@@ -8,11 +8,12 @@ export const DEFAULTS = Object.freeze({
   classicFont: true,       // Restore 2018-2020 system font stack (disable TwitterChirp)
   hideGrok: true,          // Remove Grok nav, dock, "Explain this post", composer image gen
   hidePremium: true,       // Remove Premium upsells, nav tab, Creator Studio
-  cleanNav: true,          // Remove Calls, Follow, History, Articles from left nav
+  cleanNav: true,          // Remove Calls, Follow, Articles from left nav (History holds Bookmarks + Likes: keep)
   hideAds: true,           // Collapse promoted timeline posts and promoted trends
   hideForYou: false,       // Keep "For you" tab visible by default (opt-in to hide)
   dedupeForYou: true,      // Prevent repeated & previously-seen tweets in "For you"
   blockAutoRefresh: true,  // Prevent X from auto-refreshing & wiping timeline on focus/poll
+  noAutoplay: true,        // Videos play only when clicked (X autoplay was ~90% of feed traffic)
   strictPrivacy: true,     // Block telemetry/beacons/trackers, strip tracking params, no-referrer links
   unshortenTco: true,      // Replace t.co links with original expanded URLs (cleaned of trackers)
   quickCopy: true,         // Add 1-click clean link copy button (no ?s/&t tracking) to tweets
@@ -40,6 +41,7 @@ export const FLAG_ATTR_MAP = Object.freeze({
   hideForYou: "data-ct-no-foryou",
   dedupeForYou: "data-ct-dedupe-foryou",
   blockAutoRefresh: "data-ct-no-autorefresh",
+  noAutoplay: "data-ct-no-autoplay",
   strictPrivacy: "data-ct-privacy",
   unshortenTco: "data-ct-unshorten",
   quickCopy: "data-ct-quick-copy",

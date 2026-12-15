@@ -68,6 +68,7 @@ let origFaviconHref = null;
 let domObserver = null;
 let domObserverTarget = null;
 let seenIntersectionObserver = null;
+const observedWrappers = new Set(); // IntersectionObserver keeps removed rows alive until unobserved
 let rafPending = false;
 const pendingNodes = new Set();
 
@@ -188,7 +189,8 @@ function attachTitleObserver() {
   const titleEl = document.querySelector("title");
   if (!titleEl) return;
   titleObserver = new MutationObserver(() => fixTitle());
-  titleObserver.observe(titleEl, { childList: true });
+  // X updates the title by editing its text node in place, which childList alone misses
+  titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
 }
 
 /* --------------------------------------------------------------------------
@@ -625,11 +627,22 @@ export function flushSeenStore() {
   seenFlushTimer = null;
   try {
     const nowSec = Math.floor(Date.now() / 1000);
+    // Other x.com tabs write here too: merge their reads instead of overwriting them
+    const stored = JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "[]");
+    if (Array.isArray(stored)) {
+      for (const e of stored) {
+        if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number" && !(seenStore.get(e[0]) >= e[1])) {
+          seenStore.set(e[0], e[1]);
+        }
+      }
+    }
     const entries = [];
     for (const [id, ts] of seenStore.entries()) {
       if (nowSec - ts <= SEEN_TTL_SEC) entries.push([id, ts]);
     }
+    entries.sort((a, b) => a[1] - b[1]); // newest last: trimming and seenTweetIds rely on it
     const trimmed = entries.length > MAX_SEEN_IDS ? entries.slice(-MAX_SEEN_IDS) : entries;
+    seenStore = new Map(trimmed);
     localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
   } catch {}
 }
@@ -706,6 +719,7 @@ function ensureSeenObserver() {
                   extractTweetIdFromWrapper(wrapper) === id && !wrapper.hasAttribute("data-ct-deduped")) {
                 markTweetSeen(id);
                 seenIntersectionObserver?.unobserve(wrapper);
+                observedWrappers.delete(wrapper);
               }
             }, SEEN_DWELL_MS);
             dwellTimers.set(id, timer);
@@ -748,6 +762,12 @@ function evaluateForYouDedupe() {
   wasForYouActive = true;
 
   ensureSeenObserver();
+  for (const w of observedWrappers) {
+    if (!w.isConnected) {
+      seenIntersectionObserver?.unobserve(w);
+      observedWrappers.delete(w);
+    }
+  }
   const wrappers = document.querySelectorAll(POST_SELECTOR);
   const liveSeenInFeed = new Set();
   const softPriorWrappers = [];
@@ -784,6 +804,7 @@ function evaluateForYouDedupe() {
     if (seenIntersectionObserver && wrapper.dataset.ctObservedId !== id) {
       wrapper.dataset.ctObservedId = id;
       seenIntersectionObserver.observe(wrapper);
+      observedWrappers.add(wrapper);
     }
   }
 
@@ -1177,6 +1198,14 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
 
   // Persist seen tweets cleanly when hiding or leaving page
   window.addEventListener("pagehide", flushSeenStore);
+  // "Clear seen" in another tab: drop this tab's copy too, or its next flush would restore it
+  window.addEventListener("storage", (e) => {
+    if (e.key === SEEN_STORAGE_KEY && e.newValue === null) {
+      seenStore.clear();
+      previouslySeen.clear();
+      clearLiveDedupeMarks();
+    }
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushSeenStore();
   });

@@ -73,8 +73,10 @@ async function resolveTcoCookieless(rawUrl, stripTrackers = true) {
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || msg.type !== "CT_RESOLVE_TCO" || typeof msg.url !== "string") return;
+    // Only our content scripts on X may ask; content scripts are the least trusted extension context
+    if (!/^https:\/\/(?:x|twitter)\.com\//.test(sender.url || "")) return;
     resolveTcoCookieless(msg.url, msg.strictPrivacy !== false)
       .then((resolved) => sendResponse({ resolved }))
       .catch(() => sendResponse({ resolved: null }));

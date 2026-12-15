@@ -235,11 +235,10 @@ html:not([data-ct-no-premium="0"]) aside section:has(a[href*="/i/premium_sign_up
 }
 
 /* --------------------------------------------------------------------------
-   7. CLEAN 2018-2020 LEFT NAVIGATION (Remove Calls, Follow, History, Articles)
+   7. CLEAN 2018-2020 LEFT NAVIGATION (Remove Calls, Follow, Articles; History = Bookmarks + Likes, never hide)
    -------------------------------------------------------------------------- */
 html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/calls"],
 html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/connect_people"],
-html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/history"],
 html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/compose/articles"],
 html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/verified-orgs"],
 html:not([data-ct-clean-nav="0"]) nav[aria-label="Primary"] a[href*="/i/communitynotes"] {
