@@ -732,3 +732,100 @@ describe("Build artifacts integrity", () => {
     expect(ublock).toContain("icon-verified-premium-color");
   });
 });
+
+describe("Inline DOM fixtures (no snapshot needed)", () => {
+  test("Quick copy on a status page copies the main tweet, not the quoted one", async () => {
+    const win = new Window({ url: "https://x.com/a/status/1" });
+    win.document.body.innerHTML = `<main><article>
+      <div role="link" data-href="/b/status/2"><a href="/b/status/2">quoted</a></div>
+      <a href="/a/status/1"><time>now</time></a></article></main>`;
+    bindGlobals(win);
+    const { getArticleCanonicalUrl } = await import("../src/runtime.js");
+    expect(getArticleCanonicalUrl(win.document.querySelector("article"))).toBe("https://x.com/a/status/1");
+  });
+
+  test("Feed Who to follow module is marked, tweets are not", async () => {
+    const win = new Window({ url: "https://x.com/home" });
+    win.document.body.innerHTML = `<main><ul>
+      <li data-index="1"><div id="wtf"><h2>Who to follow</h2><a href="/i/connect_people">Show more</a></div></li>
+      <li data-index="2"><div id="post" data-href="/a/status/1"><article></article></div></li></ul></main>`;
+    bindGlobals(win);
+    const { processSubtree } = await import("../src/runtime.js");
+    processSubtree(win.document.querySelector("main") as unknown as Element);
+    expect(win.document.getElementById("wtf")!.hasAttribute("data-ct-wtf")).toBe(true);
+    expect(win.document.getElementById("post")!.hasAttribute("data-ct-wtf")).toBe(false);
+  });
+});
+
+test("Classic accents rename the real Post text nodes to Tweet and back, replies untouched", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = `<nav><a id="sidebar-compose-post" aria-label="Post"><span></span><span>Post</span></a></nav>
+    <main><form><textarea aria-label="What's happening?"></textarea><button data-slot="xds-button" class="bg-btn-primary"><span>Post</span></button></form>
+    <form id="reply"><textarea aria-label="Post your reply"></textarea><button data-slot="xds-button" class="bg-btn-primary"><span>Post</span></button></form></main>`;
+  bindGlobals(win);
+  const { applySettings } = await import("../src/runtime.js");
+  const d = win.document;
+  applySettings({ classicAccents: true, dedupeForYou: false });
+  expect(d.querySelector("#sidebar-compose-post")!.textContent).toBe("Tweet");
+  expect(d.querySelector("#sidebar-compose-post")!.getAttribute("aria-label")).toBe("Tweet");
+  expect(d.querySelector("main form button")!.textContent).toBe("Tweet");
+  expect(d.querySelector("#reply button")!.textContent).toBe("Post");
+  applySettings({ classicAccents: false, dedupeForYou: false });
+  expect(d.querySelector("#sidebar-compose-post")!.textContent).toBe("Post");
+  expect(d.querySelector("main form button")!.textContent).toBe("Post");
+});
+
+test("Remove NSFW warnings presses X's own Show and profile Caution buttons only when enabled", async () => {
+  const win = new Window({ url: "https://x.com/someone" });
+  win.document.body.innerHTML = `<main>
+    <div><button data-slot="xds-button" id="view">Yes, view profile</button><a href="/settings/content_you_see">Change settings</a></div>
+    <div><div><div class="blur-2xl" inert></div></div><div><button data-slot="xds-button" id="show">Show</button></div></div></main>`;
+  bindGlobals(win);
+  const clicks: string[] = [];
+  for (const id of ["view", "show"]) win.document.getElementById(id)!.addEventListener("click", () => clicks.push(id));
+  const { applySettings } = await import("../src/runtime.js");
+  applySettings({ unblurMedia: false, dedupeForYou: false });
+  expect(clicks).toEqual([]);
+  applySettings({ unblurMedia: true, dedupeForYou: false });
+  applySettings({ unblurMedia: true, dedupeForYou: false });
+  expect(clicks).toEqual(["view", "show"]);
+});
+
+test("Refresh button lives in X's dock and presses the selected tab on /home, Home elsewhere", async () => {
+  const dock = `<div data-slot="xds-dock"><div data-slot="xds-dock-window" class="bg-modal"><button data-slot="xds-dock-launcher" class="text-primary"></button></div></div>`;
+  const page = `<nav aria-label="Primary"><a href="/home" aria-label="Home" id="home"></a></nav>
+    <main><button role="tab" aria-selected="false" id="following"></button><button role="tab" aria-selected="true" id="foryou"></button></main>${dock}`;
+  const { attachRefreshButton } = await import("../src/runtime.js");
+  for (const [url, expected] of [["https://x.com/home", "foryou"], ["https://x.com/someone", "home"]]) {
+    const win = new Window({ url });
+    win.document.body.innerHTML = page;
+    bindGlobals(win);
+    (globalThis as any).window.scrollTo = () => {};
+    const clicks: string[] = [];
+    for (const id of ["home", "following", "foryou"]) win.document.getElementById(id)!.addEventListener("click", (e: Event) => { e.preventDefault(); clicks.push(id); });
+    attachRefreshButton();
+    attachRefreshButton(); // idempotent
+    const buttons = win.document.querySelectorAll('[data-slot="xds-dock"] > .ct-refresh button');
+    expect(buttons.length).toBe(1);
+    expect(buttons[0].className).toBe("text-primary"); // X's launcher classes
+    (buttons[0] as unknown as HTMLButtonElement).click();
+    expect(clicks).toEqual([expected]);
+  }
+});
+
+test("Quick copy wears Share's classes and turns repost green on success, hover included", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = `<div data-href="/a/status/1"><article><div>
+    <button data-engagement-action="share" class="x-engagement-button hover:text-brand text-secondary"><span class="x-engagement-pill before:bg-brand/10"></span></button></div></article></div>`;
+  bindGlobals(win);
+  Object.assign(globalThis, { navigator: { clipboard: { writeText: async () => {} } } });
+  const { attachQuickCopy, applySettings } = await import("../src/runtime.js");
+  applySettings({ quickCopy: true, dedupeForYou: false });
+  attachQuickCopy(win.document.querySelector("article"));
+  const btn = win.document.querySelector(".ct-copy-btn")!;
+  expect(btn.className).toBe("x-engagement-button hover:text-brand text-secondary ct-copy-btn");
+  (btn as unknown as HTMLButtonElement).click();
+  await Bun.sleep(0);
+  expect(btn.className).toBe("x-engagement-button hover:text-green-500 text-green-500 ct-copy-btn");
+  expect(btn.firstElementChild!.className).toBe("x-engagement-pill before:bg-green-500/10");
+});

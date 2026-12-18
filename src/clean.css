@@ -126,87 +126,31 @@ html:not([data-ct-bird="0"]) a[aria-label="X"][href="/home"]::before {
 /* --------------------------------------------------------------------------
    4. CLASSIC TWITTER BLUE ACCENTS, "TWEET" BUTTONS & CIRCULAR AVATARS
    -------------------------------------------------------------------------- */
-html:not([data-ct-accents="0"]) #sidebar-compose-post {
-  background-color: #1da1f2;
-  color: #ffffff;
-  box-shadow: rgba(0, 0, 0, 0.12) 0 4px 12px;
-}
-
-html:not([data-ct-accents="0"]) #sidebar-compose-post:hover {
-  background-color: #1a91da;
-}
-
-/* Pure-CSS "Post" -> "Tweet" swap (React-safe: leaves text node untouched) */
-html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child {
-  font-size: 0;
-  line-height: 0; /* the hidden "Post" line must not take height either */
-}
-
-/* Trim to cap height + baseline so flex/grid centering is optical: system fonts
-   (Segoe UI, SF) carry extra descent space that pushed "Tweet" ~2px up */
-html:not([data-ct-accents="0"]) #sidebar-compose-post > span:last-child::after {
-  content: "Tweet";
-  display: block;
-  font-size: 16px;
-  font-weight: 700;
-  line-height: 20px;
-  text-box: trim-both cap alphabetic;
-}
-
-/* Composer submit buttons (home & reply): Twitter Blue */
+/* Sidebar + composer "Post" buttons stay X's own (bg-btn-primary / text-inverted, hover, pressed,
+   disabled): only their primary tokens point at X's brand tokens. The "Tweet" label is set on the
+   real text node by runtime.js. */
+html:not([data-ct-accents="0"]) #sidebar-compose-post,
 html:not([data-ct-accents="0"]) form:not([role="search"]) button[data-slot="xds-button"].bg-btn-primary {
-  background-color: #1da1f2;
-  color: #ffffff;
+  --x-btn-primary: var(--x-btn-brand);
+  --x-btn-primary-hover: var(--x-btn-brand-hover);
+  --x-btn-primary-pressed: var(--x-btn-brand-pressed);
+  --x-fg-inverted: var(--x-fg-on-brand);
 }
 
-html:not([data-ct-accents="0"]) form:not([role="search"]) button[data-slot="xds-button"].bg-btn-primary:hover:not(:disabled) {
-  background-color: #1a91da;
-}
-
-/* Composer toolbar icons (media, GIF, emoji, quote, more, audience, who can reply): Twitter Blue */
+/* Composer toolbar icons (media, GIF, emoji, quote, more, audience, who can reply) */
 html:not([data-ct-accents="0"]) form:not([role="search"]) button:is([data-slot="xds-button"], [data-slot="xds-menu-trigger"]):not(.bg-btn-primary) {
-  color: #1da1f2 !important;
+  color: var(--x-fg-brand) !important;
 }
 
-/* Home composer "Post" -> "Tweet" (scoped strictly so "Reply" stays "Reply") */
-html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span {
-  font-size: 0;
-  line-height: 0;
+/* Active and hovered left navigation links */
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] :is(a[aria-current="page"], a[data-status="active"], a:hover, button:hover),
+html:not([data-ct-accents="0"]) nav[aria-label="Primary"] :is(a[aria-current="page"], a[data-status="active"], a:hover, button:hover) [data-label] {
+  color: var(--x-fg-brand);
 }
 
-html:not([data-ct-accents="0"]) main form:has(textarea[aria-label="What's happening?"]) button[data-slot="xds-button"].bg-btn-primary > span::after {
-  content: "Tweet";
-  display: block;
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 20px;
-  text-box: trim-both cap alphabetic;
-}
-
-/* Active left navigation link & hover turn Twitter Blue */
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[aria-current="page"],
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[data-status="active"] {
-  color: #1da1f2;
-}
-
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[aria-current="page"] [data-label],
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a[data-status="active"] [data-label] {
-  color: #1da1f2;
-}
-
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a:hover,
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] button:hover {
-  color: #1da1f2;
-}
-
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] a:hover [data-label],
-html:not([data-ct-accents="0"]) nav[aria-label="Primary"] button:hover [data-label] {
-  color: #1da1f2;
-}
-
-/* Active timeline tab underline in Twitter Blue */
+/* Active timeline tab underline */
 html:not([data-ct-accents="0"]) [data-tab-underline="true"] {
-  background-color: #1da1f2;
+  background-color: var(--x-fg-brand);
 }
 
 /* Restore 2018-2020 circular avatars for all accounts (no corporate squares) */
@@ -310,57 +254,6 @@ html[data-ct-quick-copy="0"] .ct-copy-btn {
   display: none !important;
 }
 
-.ct-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  background: transparent;
-  color: var(--x-fg-secondary, #8899a6);
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.ct-copy-btn:hover {
-  color: var(--x-fg-brand, #1da1f2);
-}
-
-.ct-copy-btn[data-copied="1"] {
-  color: var(--x-green-500, #17bf63);
-}
-
-.ct-copy-btn:focus-visible {
-  outline: 2px solid var(--x-fg-brand, #1da1f2);
-  outline-offset: -2px;
-  border-radius: 9999px;
-}
-
-.ct-copy-btn .ct-copy-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 9999px;
-  transition: background-color 0.15s ease;
-}
-
-.ct-copy-btn:hover .ct-copy-pill {
-  background-color: rgba(29, 161, 242, 0.1);
-}
-
-.ct-copy-btn[data-copied="1"] .ct-copy-pill {
-  background-color: rgba(23, 191, 99, 0.14);
-}
-
-.ct-copy-btn svg {
-  width: 18px;
-  height: 18px;
-  display: block;
-}
-
 /* --------------------------------------------------------------------------
    10. HIDE VIEW COUNTS / ANALYTICS ICON IN TWEET ACTION BAR
    -------------------------------------------------------------------------- */
@@ -384,7 +277,7 @@ html[data-ct-no-all-checks="1"] span[role="button"]:has(use[href^="#icon-verifie
 /* --------------------------------------------------------------------------
    12. FLOATING BOTTOM-RIGHT DOCK (Chat / Grok Popups)
    -------------------------------------------------------------------------- */
-html:not([data-ct-no-dock="0"]) [data-slot="xds-dock"] {
+html:not([data-ct-no-dock="0"]) [data-slot="xds-dock"] > :not(.ct-refresh) {
   display: none !important;
 }
 
@@ -403,6 +296,26 @@ html:not([data-ct-no-trends="0"]) aside section:has(a[href*="vertical=trends"]) 
 
 /* "Who to follow" card */
 html:not([data-ct-no-wtf="0"]) aside section:has(a[href*="/i/connect_people"]) {
+  display: none !important;
+}
+
+/* Feed "Who to follow" module, marked by runtime.js (see data-ct-ad note on :has cost) */
+/* 1px, not display:none: X's virtual list ignores a 0px row and keeps its old gap */
+html:not([data-ct-no-wtf="0"]) li[data-index] > div[data-ct-wtf] {
+  height: 1px !important;
+  overflow: hidden !important;
+}
+
+html:not([data-ct-no-wtf="0"]) li[data-index] > div[data-ct-wtf] > * {
+  display: none !important;
+}
+
+/* Remove NSFW warnings, Media grid cells (no X "Show" button there; posts are revealed by runtime.js) */
+html[data-ct-unblur="1"] [role="listitem"] [data-href*="/status/"] .blur-2xl {
+  filter: none !important;
+}
+
+html[data-ct-unblur="1"] [role="listitem"] [data-href*="/status/"] .blur-2xl + div {
   display: none !important;
 }
 

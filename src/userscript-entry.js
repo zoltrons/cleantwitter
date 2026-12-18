@@ -96,6 +96,7 @@ if (typeof GM_registerMenuCommand === "function") {
     ["noAutoplay", "No Video Autoplay"],
     ["hideSpaces", "Hide Live Spaces Rings"],
     ["webpImages", "Load Photos as WebP"],
+    ["unblurMedia", "Remove NSFW Warnings"],
     ["dedupeForYou", "Prevent For You Repeats"],
     ["hideForYou", "Hide For You Tab (Following Only)"],
     ["classicBird", "Twitter Bird & Title"],

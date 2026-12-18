@@ -33,11 +33,17 @@ const COPY_ICON_SVG =
   '<path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>' +
   "</svg>";
 
+const REFRESH_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' +
+  '<path d="M12 4.5a7.5 7.5 0 0 0-7.39 6.25H6.64a5.5 5.5 0 0 1 9.87-2.25H14v2h6v-6h-2v2.3A7.48 7.48 0 0 0 12 4.5zm-8 8.75v6h2v-2.3a7.5 7.5 0 0 0 13.39-3.7h-2.03a5.5 5.5 0 0 1-9.87 2.25H10v-2H4z"/>' +
+  "</svg>";
+
 const CHECK_ICON_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<polyline points="20 6 9 17 4 12"/>' +
   "</svg>";
 
+const WTF_LINK = 'a[href*="/i/connect_people"]';
 // Public profile rows lack the virtualized home feed's data-index.
 const POST_SELECTOR = 'li[data-index] > div[data-href], div[role="article"][data-href*="/status/"]';
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
@@ -119,6 +125,8 @@ export function applySettings(settings) {
   }
 
   if (document.body) {
+    syncTweetLabels();
+    revealSensitive();
     // Re-sync live DOM features when toggled in popup
     if (!currentSettings.unshortenTco) {
       restoreOriginalTcoLinks();
@@ -503,6 +511,9 @@ export function getArticleCanonicalUrl(article) {
   for (let i = 0; i < links.length; i++) {
     const a = links[i];
     if (a.closest("article") !== article) continue;
+    // Quote cards are div[role=link][data-href] inside the article: their links are the quoted tweet's
+    const card = a.closest("[data-href]");
+    if (card && article.contains(card)) continue;
     const href = a.getAttribute("href") || "";
     if (/\/(?:analytics|photo|video|quotes|retweets|likes)(?:\/|\?|$)/.test(href)) continue;
     const clean = canonicalTweetUrl(href);
@@ -554,17 +565,26 @@ export function attachQuickCopy(article) {
   const container = shareBtn.parentElement;
   if (container.querySelector(".ct-copy-btn")) return;
 
+  // Wear the Share button's own X classes so the action bar stays uniform; ct-copy-btn is only a marker
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "ct-copy-btn";
+  btn.className = `${shareBtn.className} ct-copy-btn`;
   btn.setAttribute("data-ct-copy", "1");
   btn.setAttribute("aria-label", "Copy clean link");
   btn.setAttribute("title", "Copy clean link (no tracking)");
 
   const pill = document.createElement("span");
-  pill.className = "ct-copy-pill";
+  pill.className = shareBtn.firstElementChild?.className || "";
   pill.innerHTML = COPY_ICON_SVG;
   btn.appendChild(pill);
+
+  // Copied = X's repost green, hover included (a plain text-green-500 loses to hover:text-brand)
+  const paint = (copied) => {
+    for (const [idle, done] of [["text-secondary", "text-green-500"], ["hover:text-brand", "hover:text-green-500"]]) {
+      btn.classList.replace(copied ? idle : done, copied ? done : idle);
+    }
+    pill.classList.replace(copied ? "before:bg-brand/10" : "before:bg-green-500/10", copied ? "before:bg-green-500/10" : "before:bg-brand/10");
+  };
 
   let resetTimer = null;
   btn.addEventListener("click", (e) => {
@@ -575,16 +595,19 @@ export function attachQuickCopy(article) {
     copyTextToClipboard(cleanUrl).then((copied) => {
       if (!copied) {
         btn.removeAttribute("data-copied");
+        paint(false);
         btn.setAttribute("aria-label", "Copy failed. Try again");
         pill.innerHTML = COPY_ICON_SVG;
         return;
       }
       btn.setAttribute("data-copied", "1");
+      paint(true);
       btn.setAttribute("aria-label", "Clean link copied");
       pill.innerHTML = CHECK_ICON_SVG;
       clearTimeout(resetTimer);
       resetTimer = setTimeout(() => {
         btn.removeAttribute("data-copied");
+        paint(false);
         btn.setAttribute("aria-label", "Copy clean link");
         pill.innerHTML = COPY_ICON_SVG;
       }, 1400);
@@ -820,8 +843,18 @@ function evaluateForYouDedupe() {
 /* --------------------------------------------------------------------------
    7. SINGLE rAF-BATCHED DOM ENHANCER (Zero Scroll Listeners)
    -------------------------------------------------------------------------- */
+// Feed "Who to follow" module ends in a /i/connect_people link. Mark the item's own root (not the
+// recycled li) so CSS can hide it without a costly timeline :has() rule.
+function markWhoToFollow(node) {
+  const links = node.matches?.(WTF_LINK) ? [node] : node.querySelectorAll?.(WTF_LINK) || [];
+  for (let i = 0; i < links.length; i++) {
+    links[i].closest("li[data-index] > div")?.setAttribute("data-ct-wtf", "1");
+  }
+}
+
 export function processSubtree(root) {
   if (!root || root.nodeType !== 1) return;
+  markWhoToFollow(root);
 
   // 1. Timeline item wrappers (language stamping)
   const wrappers = root.matches?.(POST_SELECTOR)
@@ -854,6 +887,8 @@ export function processSubtree(root) {
 function flushPendingDom() {
   rafPending = false;
   if (pendingNodes.size === 0) return;
+  syncTweetLabels();
+  revealSensitive();
   const batchSet = new Set(pendingNodes);
   pendingNodes.clear();
 
@@ -866,6 +901,7 @@ function flushPendingDom() {
     let parent = node.parentElement;
     while (parent && !batchSet.has(parent)) parent = parent.parentElement;
     if (parent) continue;
+    markWhoToFollow(node);
 
     // Fast targeted work on just the added subtree
     const wrappers = node.matches?.(POST_SELECTOR)
@@ -1019,6 +1055,77 @@ export function ingestApiMetadata(payload) {
       stampWrapper(wrappers[i]);
     }
   }
+}
+
+// Classic "Tweet" label on X's own sidebar + home composer buttons: the real text node is renamed.
+// React only rewrites text when its prop changes, so this holds until the button remounts.
+const TWEET_LABEL_TARGETS =
+  '#sidebar-compose-post > span:last-child, main form button[data-slot="xds-button"].bg-btn-primary > span';
+function syncTweetLabels() {
+  const on = currentSettings.classicAccents;
+  const [from, to] = on ? ["Post", "Tweet"] : ["Tweet", "Post"];
+  for (const el of document.querySelectorAll(TWEET_LABEL_TARGETS)) {
+    // Home composer only: replies keep "Reply"
+    const form = el.closest("form");
+    if (form && !form.querySelector('textarea[aria-label="What\'s happening?"]')) continue;
+    if (!on && !el.hasAttribute("data-ct-tweet")) continue;
+    const text = el.firstChild;
+    if (text?.nodeType !== 3 || text.nodeValue !== from) continue;
+    text.nodeValue = to;
+    el.toggleAttribute("data-ct-tweet", on);
+    el.closest("#sidebar-compose-post")?.setAttribute("aria-label", to);
+  }
+}
+
+// NSFW warnings: press X's own buttons so X itself reveals the media (videos stay playable).
+// Profile "Caution" screen: its "Yes, view profile" sits next to the /settings/content_you_see link.
+// Post media: the blurred block's sibling overlay holds X's "Show" button. Grid cells have no
+// button, so clean.css unblurs those.
+function revealSensitive() {
+  if (!currentSettings.unblurMedia) return;
+  const press = (btn) => {
+    if (!btn || btn.hasAttribute("data-ct-shown")) return;
+    btn.setAttribute("data-ct-shown", ""); // one press per button, even if X keeps it around
+    btn.click();
+  };
+  press(
+    document.querySelector('main a[href="/settings/content_you_see"]')?.parentElement
+      ?.querySelector('button[data-slot="xds-button"]')
+  );
+  for (const blur of document.querySelectorAll("main .blur-2xl[inert]")) {
+    press(blur.parentElement?.nextElementSibling?.querySelector('button[data-slot="xds-button"]'));
+  }
+}
+
+// Bottom-right refresh: a window in X's own dock (above Grok/Chat) wearing the dock's classes.
+// Clicking the selected tab (or Home) is X's own reload; page-hook counts it as an explicit refresh.
+export function attachRefreshButton() {
+  const dock = document.querySelector('[data-slot="xds-dock"]');
+  const xWindow = dock?.querySelector('[data-slot="xds-dock-window"]');
+  const xLauncher = xWindow?.querySelector('[data-slot="xds-dock-launcher"]');
+  if (!xLauncher || dock.querySelector(".ct-refresh")) return;
+  const win = document.createElement("div");
+  win.setAttribute("data-closed", ""); // drives X's data-closed:size-[52px] / rounded-[26px]
+  win.className = `${xWindow.className} ct-refresh`;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Refresh timeline");
+  btn.title = "Refresh timeline";
+  btn.className = xLauncher.className;
+  btn.innerHTML = REFRESH_ICON_SVG;
+  btn.addEventListener("click", () => {
+    const target =
+      location.pathname === "/home"
+        ? document.querySelector('main [role="tab"][aria-selected="true"]')
+        : null;
+    (target || document.querySelector('nav a[href="/home"][aria-label]'))?.click();
+    window.scrollTo({ top: 0 });
+    const icon = btn.firstElementChild;
+    icon.classList.add("animate-spin", "motion-reduce:animate-none");
+    setTimeout(() => icon.classList.remove("animate-spin"), 1000); // one full 1s turn
+  });
+  win.appendChild(btn);
+  dock.prepend(win);
 }
 
 function attachMessageBridge() {
@@ -1185,6 +1292,14 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
     syncBlockedLangCss();
     attachTabSwitchListener();
     attachLinkInteractionGuards();
+    // The dock mounts late and React may remount it: re-check cheaply instead of observing <body>
+    attachRefreshButton();
+    syncTweetLabels();
+    setInterval(() => {
+      attachRefreshButton();
+      syncTweetLabels();
+      revealSensitive();
+    }, 2000);
     attachDomObserver();
     processSubtree(document.querySelector("main") || document.body);
     if (currentSettings.hideForYou) scheduleFollowingSwitch();

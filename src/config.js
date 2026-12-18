@@ -16,6 +16,7 @@ export const DEFAULTS = Object.freeze({
   noAutoplay: true,        // Videos play only when clicked (X autoplay was ~90% of feed traffic)
   hideSpaces: true,        // No live Spaces rings on avatars (their polling was ~1/3 of all API calls)
   webpImages: true,        // Load timeline photos as WebP (35-43% smaller than JPEG)
+  unblurMedia: false,      // Remove NSFW warnings: skip profile "Caution" screen, reveal blurred media (opt-in)
   strictPrivacy: true,     // Block telemetry/beacons/trackers, strip tracking params, no-referrer links
   unshortenTco: true,      // Replace t.co links with original expanded URLs (cleaned of trackers)
   quickCopy: true,         // Add 1-click clean link copy button (no ?s/&t tracking) to tweets
@@ -46,6 +47,7 @@ export const FLAG_ATTR_MAP = Object.freeze({
   noAutoplay: "data-ct-no-autoplay",
   hideSpaces: "data-ct-no-spaces",
   webpImages: "data-ct-webp",
+  unblurMedia: "data-ct-unblur",
   strictPrivacy: "data-ct-privacy",
   unshortenTco: "data-ct-unshorten",
   quickCopy: "data-ct-quick-copy",

@@ -61,6 +61,8 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 
 - **Quick copy:** a link button on every post copies `https://x.com/<user>/status/<id>` with no tracking.
 - **No surprise refreshes:** background polling and tab-focus reloads no longer wipe the timeline. First load, infinite scroll, tab switches and manual refresh still work.
+- **Refresh button:** a round button in X's bottom-right dock reloads the home timeline in place (it presses X's own tab or Home link), no page reload.
+- **Remove NSFW warnings (off by default):** presses X's own "Yes, view profile" and "Show" buttons, so sensitive profiles open directly and blurred media is revealed and playable. Media grid tiles are unblurred too.
 - **For You without repeats:** posts you have already read (seen for 1.5 s, remembered for 48 hours, up to 5,000) and in-feed duplicates are hidden on For You only. At least 3 posts per batch are always kept, so the feed never runs dry. Because telemetry is blocked, X cannot tell what you read, so up to 300 recently read post IDs are sent in X's own For You request (`seenTweetIds`) to stop it serving them again. Turn off **Prevent "For You" Repeats** to send none.
 - **Language blocking:** hide posts in chosen languages (preset chips or any ISO 639-1 code). Posts are matched by X's own language tag, the API language, or the script used.
 - **No video autoplay:** videos play only when you click them (autoplay was ~90% of feed traffic). Switch it off in the popup.
@@ -71,7 +73,7 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 
 ### Classic look (all optional)
 
-Dim (`#15202B`), Lights Out or native theme · Twitter Blue (`#1DA1F2`) · bird logo, favicon and "Twitter" title · "Tweet" button · round avatars · system font · Grok, Premium and Creator Studio removed · view counts and paid checkmarks hidden · trends, who-to-follow, news and footer cards hidden · floating dock hidden · Zen mode (centered timeline, no sidebar).
+Dim (`#15202B`), Lights Out or native theme · Twitter Blue (`#1DA1F2`) · bird logo, favicon and "Twitter" title · "Tweet" button (X's own button, recolored and relabeled) · round avatars · system font · Grok, Premium and Creator Studio removed · view counts and paid checkmarks hidden · trends, news and footer cards hidden · "Who to follow" hidden in the sidebar and the feed · floating Grok/Chat dock hidden (the refresh button stays) · Zen mode (centered timeline, no sidebar).
 
 Every feature can be switched on or off in the popup. Defaults live in [`src/config.js`](src/config.js).
 
