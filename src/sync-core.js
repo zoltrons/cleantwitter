@@ -13,7 +13,9 @@
        * Seen tweets: set union with max timestamp, 48h TTL, and clear tombstone
    ========================================================================== */
 
-import { DEFAULT_SYNC_ENDPOINT, DEFAULTS, normalizeBlockedLangs } from "./config.js";
+import { DEFAULT_SYNC_ENDPOINT, DEFAULTS, normalizeBlockedLangs, MAX_SEEN_IDS, SEEN_TTL_SEC, mergeSeenEntries, seenSetsEqual } from "./config.js";
+
+export { MAX_SEEN_IDS, SEEN_TTL_SEC, mergeSeenEntries, seenSetsEqual };
 
 export const SYNC_FORMAT_VERSION = 1;
 export const SYNC_BUCKET_SMALL = 65536;   // 64 KiB plaintext bucket (standard)
@@ -21,8 +23,6 @@ export const SYNC_BUCKET_LARGE = 131072;  // 128 KiB overflow bucket
 export const SYNC_HEADER_BYTES = 16;      // 1B ver + 3B flags + 12B IV
 export const SYNC_TAG_BYTES = 16;         // AES-GCM 128-bit auth tag
 export const MAX_UNPACKED_BYTES = 262144; // 256 KiB defense-in-depth cap
-export const MAX_SEEN_IDS = 5000;
-export const SEEN_TTL_SEC = 48 * 60 * 60;
 
 const HKDF_SALT = new TextEncoder().encode("cleantwitter-sync-v1");
 const INFO_ENC = new TextEncoder().encode("enc-v1");
@@ -439,45 +439,6 @@ export function mergeLwwSettings(localLww, remoteLww) {
   }
 
   return { merged, localChanged, remoteChanged };
-}
-
-export function mergeSeenEntries(localEntries, localClearedAt, remoteEntries, remoteClearedAt, nowSec = Math.floor(Date.now() / 1000)) {
-  const clearedAt = Math.max(
-    Math.floor(Number(localClearedAt) || 0),
-    Math.floor(Number(remoteClearedAt) || 0)
-  );
-  const minTs = Math.max(nowSec - SEEN_TTL_SEC, clearedAt);
-
-  const map = new Map();
-  const addList = (list) => {
-    if (!Array.isArray(list)) return;
-    for (let i = 0; i < list.length; i++) {
-      const e = list[i];
-      if (!Array.isArray(e) || typeof e[0] !== "string" || typeof e[1] !== "number") continue;
-      if (!/^\d{1,20}$/.test(e[0])) continue;
-      const ts = Math.floor(e[1]);
-      if (ts <= minTs) continue;
-      const prev = map.get(e[0]);
-      if (prev === undefined || ts > prev) map.set(e[0], ts);
-    }
-  };
-
-  addList(localEntries);
-  addList(remoteEntries);
-
-  const entries = [...map.entries()];
-  entries.sort((a, b) => a[1] - b[1]); // newest last (matches runtime.js & page-hook.js)
-  const trimmed = entries.length > MAX_SEEN_IDS ? entries.slice(-MAX_SEEN_IDS) : entries;
-
-  return { entries: trimmed, clearedAt };
-}
-
-export function seenSetsEqual(a, b) {
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
-  }
-  return true;
 }
 
 export function mergeSyncStates(localState, remoteState, nowSec = Math.floor(Date.now() / 1000)) {

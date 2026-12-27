@@ -15,6 +15,9 @@
 
 import {
   FLAG_ATTR_MAP,
+  MAX_SEEN_IDS,
+  SEEN_TTL_SEC,
+  mergeSeenEntries,
   SEEN_STORAGE_KEY,
   STORAGE_KEY,
   cleanTrackingUrl,
@@ -67,11 +70,10 @@ const SPACES_EMPTY = {
 };
 const GRAPHQL_OP_RE = /\/graphql\/[^/?#]+\/([A-Za-z]+)(?:[/?#]|$)/;
 const AUTOPLAY_PREFS_RE = /\/graphql\/[^/?#]+\/(?:videoPreferencesQuery|autoplaySettingsQuery)(?:[/?#]|$)/i;
-const HOME_TIMELINE_RE = /(?:\/i\/api)?\/graphql\/[^/?#]+\/(HomeTimeline|HomeLatestTimeline)(?:[/?#]|$)/i;
+const HOME_TIMELINE_RE = /^\/(?:i\/api\/)?graphql\/[^/]+\/(HomeTimeline|HomeLatestTimeline)\/?$/;
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
 // X beacons web-vitals logs ("perftown") with an ads impression id here; beacon-only, so data calls stay safe
 const BEACON_TELEMETRY_RE = /\/1\.1\/graphql\/viewer_context\.json/i;
-const SEEN_TTL_SEC = 48 * 60 * 60; // 48 hours
 const MIN_FORYOU_BATCH_FLOOR = 3; // Never starve For You batch below 3 organic tweets
 const EXPLICIT_REFRESH_WINDOW_MS = 2500;
 
@@ -166,30 +168,12 @@ function loadPriorSeenSnapshot() {
   const nowSec = Math.floor(Date.now() / 1000);
   try {
     const raw = localStorage.getItem(SEEN_STORAGE_KEY);
-    if (!raw) {
-      cachedSeenRaw = null;
-      cachedSeenIds.clear();
-      return cachedSeenIds;
-    }
-    if (raw === cachedSeenRaw && nowSec <= cachedSeenUntil) return cachedSeenIds;
-    const parsed = JSON.parse(raw);
-    const ids = new Set();
-    let expires = Infinity;
-    if (Array.isArray(parsed)) {
-      for (let i = 0; i < parsed.length; i++) {
-        const item = parsed[i];
-        if (!Array.isArray(item)) continue;
-        const [id, ts] = item;
-        if (typeof id === "string" && /^\d{1,20}$/.test(id) && typeof ts === "number" && nowSec - ts <= SEEN_TTL_SEC) {
-          ids.add(id);
-          expires = Math.min(expires, ts + SEEN_TTL_SEC);
-        }
-      }
-    }
+    if (raw === cachedSeenRaw && nowSec < cachedSeenUntil) return cachedSeenIds;
+    const { entries } = mergeSeenEntries(JSON.parse(raw || "[]"), 0, [], 0, nowSec);
     cachedSeenRaw = raw;
-    cachedSeenIds = ids;
-    cachedSeenUntil = expires;
-    return ids;
+    cachedSeenIds = new Set(entries.map(([id]) => id));
+    cachedSeenUntil = entries.length ? entries[0][1] + SEEN_TTL_SEC : Infinity;
+    return cachedSeenIds;
   } catch {}
   return new Set();
 }
@@ -210,7 +194,7 @@ export function parseGraphqlVariables(url, body) {
 
   try {
     if (typeof url === "string" && url.includes("variables=")) {
-      const u = new URL(url, "https://x.com");
+      const u = new URL(url, globalThis.document?.baseURI || "https://x.com");
       const rawVars = u.searchParams.get("variables");
       if (rawVars) return JSON.parse(rawVars);
     }
@@ -228,31 +212,25 @@ export function addSeenTweetIds(body, seenIds) {
   if (typeof body !== "string" || seenIds.length === 0) return body;
   try {
     const parsed = JSON.parse(body);
-    const vars = parsed?.variables;
+    const encoded = typeof parsed?.variables === "string";
+    const vars = encoded ? JSON.parse(parsed.variables) : parsed?.variables;
     if (!vars || typeof vars !== "object" || Array.isArray(vars)) return body;
     mergeSeenIds(vars, seenIds);
+    if (encoded) parsed.variables = JSON.stringify(vars);
     return JSON.stringify(parsed);
   } catch {
     return body;
   }
 }
 
-// Only the real For You endpoint can receive the user's reading history.
 function canReportSeen(url) {
-  if (getHomeTimelineOp(url) !== "HomeTimeline" || !isForYouDedupeEnabled()) return false;
-  try {
-    const u = new URL(url, "https://x.com");
-    return /^https:\/\/(?:api\.)?(?:x|twitter)\.com$/.test(u.origin) &&
-      /^\/(?:i\/api\/)?graphql\/[^/]+\/HomeTimeline$/.test(u.pathname);
-  } catch {
-    return false;
-  }
+  return getHomeTimelineOp(url) === "HomeTimeline" && isForYouDedupeEnabled();
 }
 
 function addSeenToQuery(url) {
   const vars = parseGraphqlVariables(url);
   if (!vars || typeof vars !== "object" || Array.isArray(vars)) return url;
-  const u = new URL(url, "https://x.com");
+  const u = new URL(url, globalThis.document?.baseURI || "https://x.com");
   // Allow for 20 digits plus encoded quotes and comma, keeping the request below 8 KiB.
   const limit = Math.min(300, Math.floor((8000 - u.href.length) / 29));
   if (limit < 1) return url;
@@ -297,9 +275,14 @@ export function hiddenWidgetFlag(url) {
 }
 
 export function getHomeTimelineOp(url) {
-  if (typeof url !== "string") return null;
-  const m = url.match(HOME_TIMELINE_RE);
-  return m ? m[1] : null;
+  if (typeof url !== "string" || !url.includes("/Home")) return null;
+  try {
+    const u = new URL(url, globalThis.document?.baseURI || "https://x.com");
+    if (!/^https:\/\/(?:api\.)?(?:x|twitter)\.com$/.test(u.origin)) return null;
+    return HOME_TIMELINE_RE.exec(u.pathname)?.[1] || null;
+  } catch {
+    return null;
+  }
 }
 
 function isLangBlocked(lang, blockedSet) {
@@ -486,6 +469,10 @@ function filterHomeTimelineRoot(root, opName, opts) {
       }
     }
 
+    // Keep only the most recent deliveries in long-lived tabs.
+    while (deliveredInSession.size > MAX_SEEN_IDS) {
+      deliveredInSession.delete(deliveredInSession.values().next().value);
+    }
     inst.entries = kept;
   }
 

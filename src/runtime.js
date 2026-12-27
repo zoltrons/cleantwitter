@@ -12,6 +12,10 @@
 import {
   DEFAULTS,
   FLAG_ATTR_MAP,
+  MAX_SEEN_IDS,
+  SEEN_TTL_SEC,
+  mergeSeenEntries,
+  seenSetsEqual,
   SEEN_STORAGE_KEY,
   STORAGE_KEY,
   canonicalTweetUrl,
@@ -49,8 +53,6 @@ const POST_SELECTOR = 'li[data-index] > div[data-href], div[role="article"][data
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
 const STATUS_ID_RE = /\/status\/(\d+)/;
 const UNTRUNCATED_URL_RE = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s…]+)?$/i;
-const MAX_SEEN_IDS = 5000;
-const SEEN_TTL_SEC = 48 * 60 * 60; // 48 hours
 const SEEN_DWELL_MS = 1500; // Must stay visible >= 1.5s to count as genuinely read
 const MIN_VISIBLE_FORYOU_FLOOR = 3; // Never starve live For You feed below 3 posts
 const MAX_META_CACHE = 4000;
@@ -74,7 +76,7 @@ let origFaviconHref = null;
 let domObserver = null;
 let domObserverTarget = null;
 let seenIntersectionObserver = null;
-const observedWrappers = new Set(); // IntersectionObserver keeps removed rows alive until unobserved
+const observedWrappers = new Map(); // row -> { id, timer }
 let rafPending = false;
 const pendingNodes = new Set();
 
@@ -87,7 +89,6 @@ let asyncTcoResolver = null;
 // For You deduplication state
 let seenStore = new Map(); // tweetId -> unix timestamp (seconds)
 const readPositions = new Map(); // Keep the original row on Back, even if X remounts it.
-const dwellTimers = new Map(); // tweetId -> timeout handle
 let seenDirty = false;
 let seenFlushTimer = null;
 let wasForYouActive = false;
@@ -766,122 +767,67 @@ export function attachQuickCopy(article) {
 /* --------------------------------------------------------------------------
    6. FOR YOU DEDUPLICATION (Prevent Repeats Across Refreshes & In-Feed)
    -------------------------------------------------------------------------- */
-export function loadSeenStore() {
-  seenStore = new Map();
-  const nowSec = Math.floor(Date.now() / 1000);
+function storedReads() {
   try {
-    const raw = localStorage.getItem(SEEN_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        for (let i = 0; i < parsed.length; i++) {
-          const entry = parsed[i];
-          if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number") {
-            if (nowSec - entry[1] <= SEEN_TTL_SEC) {
-              seenStore.set(entry[0], entry[1]);
-            }
-          }
-        }
-      }
-    }
-  } catch {}
+    return JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+export function loadSeenStore() {
+  seenStore = new Map(mergeSeenEntries(storedReads()).entries);
   readPositions.clear();
 }
 
 export function flushSeenStore() {
   if (!seenDirty) return;
-  seenDirty = false;
   clearTimeout(seenFlushTimer);
   seenFlushTimer = null;
+  // Other x.com tabs write here too, so keep their reads on every flush.
+  const { entries } = mergeSeenEntries([...seenStore], 0, storedReads());
+  seenStore = new Map(entries);
   try {
-    const nowSec = Math.floor(Date.now() / 1000);
-    // Other x.com tabs write here too: merge their reads instead of overwriting them
-    const stored = JSON.parse(localStorage.getItem(SEEN_STORAGE_KEY) || "[]");
-    if (Array.isArray(stored)) {
-      for (const e of stored) {
-        if (Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number" && !(seenStore.get(e[0]) >= e[1])) {
-          seenStore.set(e[0], e[1]);
-        }
-      }
-    }
-    const entries = [];
-    for (const [id, ts] of seenStore.entries()) {
-      if (nowSec - ts <= SEEN_TTL_SEC) entries.push([id, ts]);
-    }
-    entries.sort((a, b) => a[1] - b[1]); // newest last: trimming and seenTweetIds rely on it
-    const trimmed = entries.length > MAX_SEEN_IDS ? entries.slice(-MAX_SEEN_IDS) : entries;
-    seenStore = new Map(trimmed);
-    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
-    try {
-      seenSyncHooks?.onFlush?.(trimmed);
-    } catch {}
+    localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(entries));
+    seenDirty = false;
+  } catch {}
+  try {
+    seenSyncHooks?.onFlush?.(entries);
   } catch {}
 }
 
 export function getSeenEntries() {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const out = [];
-  for (const [id, ts] of seenStore.entries()) {
-    if (nowSec - ts <= SEEN_TTL_SEC) out.push([id, ts]);
-  }
-  out.sort((a, b) => a[1] - b[1]);
-  return out.length > MAX_SEEN_IDS ? out.slice(-MAX_SEEN_IDS) : out;
+  return mergeSeenEntries([...seenStore]).entries;
 }
 
-/** Merge externally synced seen tweets into localStorage + runtime state without jolting live feed. */
+/** Merge reads without moving the post currently being read in this tab. */
 export function mergeExternalSeen(entries, clearedAt = 0, { applyToPreviouslySeen = false } = {}) {
-  const nowSec = Math.floor(Date.now() / 1000);
-  const minTs = Math.max(nowSec - SEEN_TTL_SEC, Math.floor(Number(clearedAt) || 0));
+  const before = [...seenStore];
+  const { entries: merged } = mergeSeenEntries(before, 0, entries, clearedAt);
+  if (seenSetsEqual(before, merged) && (merged.length || !clearedAt)) return merged;
 
-  let changed = false;
-  for (const [id, ts] of [...seenStore.entries()]) {
-    if (ts <= minTs) {
-      seenStore.delete(id);
-      readPositions.delete(id);
-      changed = true;
-    }
-  }
-
-  let added = false;
-  if (Array.isArray(entries)) {
-    for (let i = 0; i < entries.length; i++) {
-      const e = entries[i];
-      if (!Array.isArray(e) || typeof e[0] !== "string" || typeof e[1] !== "number") continue;
-      const ts = Math.floor(e[1]);
-      if (ts <= minTs) continue;
-      const prev = seenStore.get(e[0]);
-      if (prev === undefined || ts > prev) {
-        seenStore.set(e[0], ts);
-        added = true;
-        changed = true;
+  const next = new Map(merged);
+  if (!applyToPreviouslySeen && isForYouActive()) {
+    for (const wrapper of document.querySelectorAll(POST_SELECTOR)) {
+      const id = extractTweetIdFromWrapper(wrapper);
+      if (next.has(id) && !seenStore.has(id) && !wrapper.hasAttribute("data-ct-deduped")) {
+        readPositions.set(id, wrapper.closest("li[data-index]")?.dataset.index);
       }
     }
   }
-
-  const merged = [];
-  for (const [id, ts] of seenStore.entries()) {
-    if (ts > minTs) merged.push([id, ts]);
+  for (const id of readPositions.keys()) {
+    if (!next.has(id)) readPositions.delete(id);
   }
-  merged.sort((a, b) => a[1] - b[1]);
-  const trimmed = merged.length > MAX_SEEN_IDS ? merged.slice(-MAX_SEEN_IDS) : merged;
-  seenStore = new Map(trimmed);
-
-  if (changed || (trimmed.length === 0 && clearedAt > 0)) {
+  seenStore = next;
+  if (!merged.length && clearedAt > 0) {
+    clearSeenForYou({ notifySync: false });
+  } else {
     try {
-      if (trimmed.length === 0 && clearedAt > 0) {
-        localStorage.removeItem(SEEN_STORAGE_KEY);
-        window.postMessage({ __ct: "clear_seen" }, location.origin);
-        clearLiveDedupeMarks();
-      } else {
-        localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
-      }
+      localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(merged));
     } catch {}
+    if (document.body) evaluateForYouDedupe();
   }
-
-  if (added && applyToPreviouslySeen && document.body) {
-    evaluateForYouDedupe();
-  }
-  return trimmed;
+  return merged;
 }
 
 function scheduleSeenFlush() {
@@ -904,24 +850,28 @@ export function markTweetSeen(tweetId, index) {
 }
 
 export function getSeenCount() {
-  return seenStore.size;
+  return getSeenEntries().length;
 }
 
-export function clearSeenForYou({ notifySync = true } = {}) {
+function resetSeenState() {
   seenStore.clear();
   readPositions.clear();
-  for (const timer of dwellTimers.values()) clearTimeout(timer);
-  dwellTimers.clear();
+  stopSeenObserver();
   seenDirty = false;
   clearTimeout(seenFlushTimer);
   seenFlushTimer = null;
   try {
-    localStorage.removeItem(SEEN_STORAGE_KEY);
-  } catch {}
-  try {
     window.postMessage({ __ct: "clear_seen" }, location.origin);
   } catch {}
   clearLiveDedupeMarks();
+  if (document.body) evaluateForYouDedupe();
+}
+
+export function clearSeenForYou({ notifySync = true } = {}) {
+  try {
+    localStorage.removeItem(SEEN_STORAGE_KEY);
+  } catch {}
+  resetSeenState();
   if (notifySync) {
     try {
       seenSyncHooks?.onClear?.(Math.floor(Date.now() / 1000));
@@ -943,42 +893,36 @@ export function isForYouActive() {
   return Boolean(forYouTab && forYouTab.getAttribute("aria-selected") === "true");
 }
 
+function stopSeenObserver() {
+  seenIntersectionObserver?.disconnect();
+  for (const row of observedWrappers.values()) clearTimeout(row.timer);
+  observedWrappers.clear();
+}
+
 function ensureSeenObserver() {
   if (seenIntersectionObserver || typeof IntersectionObserver !== "function") return;
-  seenIntersectionObserver = new IntersectionObserver(
-    (entries) => {
-      if (!isForYouActive()) return;
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        const wrapper = entry.target;
-        const id = extractTweetIdFromWrapper(wrapper);
-        if (!id) continue;
-
-        if (entry.isIntersecting && entry.intersectionRatio >= 0.5 && wrapper.getAttribute("data-ct-deduped") !== "1") {
-          if (!dwellTimers.has(id) && !seenStore.has(id)) {
-            const timer = setTimeout(() => {
-              dwellTimers.delete(id);
-              if (wrapper.isConnected && isForYouActive() &&
-                  extractTweetIdFromWrapper(wrapper) === id && !wrapper.hasAttribute("data-ct-deduped")) {
-                markTweetSeen(id, wrapper.closest("li[data-index]")?.dataset.index);
-                seenIntersectionObserver?.unobserve(wrapper);
-                observedWrappers.delete(wrapper);
-              }
-            }, SEEN_DWELL_MS);
-            dwellTimers.set(id, timer);
+  seenIntersectionObserver = new IntersectionObserver((entries) => {
+    if (document.hidden || !isForYouActive()) return;
+    for (const entry of entries) {
+      const wrapper = entry.target;
+      const row = observedWrappers.get(wrapper);
+      if (!row || row.id !== extractTweetIdFromWrapper(wrapper)) continue;
+      if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || wrapper.hasAttribute("data-ct-deduped")) {
+        clearTimeout(row.timer);
+        row.timer = null;
+      } else if (!row.timer && !seenStore.has(row.id)) {
+        row.timer = setTimeout(() => {
+          row.timer = null;
+          if (!document.hidden && wrapper.isConnected && isForYouActive() &&
+              extractTweetIdFromWrapper(wrapper) === row.id && !wrapper.hasAttribute("data-ct-deduped")) {
+            markTweetSeen(row.id, wrapper.closest("li[data-index]")?.dataset.index);
+            seenIntersectionObserver.unobserve(wrapper);
+            observedWrappers.delete(wrapper);
           }
-        } else {
-          // Scrolled away before 1.5s dwell -> cancel so skimmed tweets are never lost
-          const pending = dwellTimers.get(id);
-          if (pending) {
-            clearTimeout(pending);
-            dwellTimers.delete(id);
-          }
-        }
+        }, SEEN_DWELL_MS);
       }
-    },
-    { threshold: 0.5 }
-  );
+    }
+  }, { threshold: 0.5 });
 }
 
 function extractTweetIdFromWrapper(wrapper) {
@@ -993,15 +937,7 @@ function evaluateForYouDedupe() {
   if (!active) {
     if (wasForYouActive) {
       wasForYouActive = false;
-      for (const timer of dwellTimers.values()) clearTimeout(timer);
-      dwellTimers.clear();
-      if (seenIntersectionObserver) {
-        seenIntersectionObserver.disconnect();
-      }
-      for (const w of observedWrappers) {
-        delete w.dataset.ctObservedId;
-      }
-      observedWrappers.clear();
+      stopSeenObserver();
       clearLiveDedupeMarks();
     }
     return;
@@ -1010,12 +946,15 @@ function evaluateForYouDedupe() {
   wasForYouActive = true;
 
   ensureSeenObserver();
-  for (const w of observedWrappers) {
-    if (!w.isConnected) {
-      seenIntersectionObserver?.unobserve(w);
+  // Observing the same DOM element twice won't start a timer for its new tweet.
+  for (const [w, row] of observedWrappers) {
+    if (!w.isConnected || extractTweetIdFromWrapper(w) !== row.id || seenStore.has(row.id)) {
+      clearTimeout(row.timer);
+      seenIntersectionObserver.unobserve(w);
       observedWrappers.delete(w);
     }
   }
+  const cutoff = Math.floor(Date.now() / 1000) - SEEN_TTL_SEC;
   const wrappers = document.querySelectorAll(POST_SELECTOR);
   const liveSeenInFeed = new Set();
   const softPriorWrappers = [];
@@ -1027,6 +966,10 @@ function evaluateForYouDedupe() {
     if (!id) continue;
 
     // X prepends new batches on refresh, then remounts old rows at higher indices.
+    if (seenStore.get(id) <= cutoff) {
+      seenStore.delete(id);
+      readPositions.delete(id);
+    }
     const seen = seenStore.has(id);
     const readIndex = seen ? readPositions.get(id) : undefined;
     const moved = readIndex != null && readIndex !== wrapper.closest("li[data-index]")?.dataset.index;
@@ -1052,10 +995,9 @@ function evaluateForYouDedupe() {
     if (wrapper.hasAttribute("data-ct-deduped")) {
       wrapper.removeAttribute("data-ct-deduped");
     }
-    if (!seen && seenIntersectionObserver && (!observedWrappers.has(wrapper) || wrapper.dataset.ctObservedId !== id)) {
-      wrapper.dataset.ctObservedId = id;
+    if (!seen && !document.hidden && seenIntersectionObserver && !observedWrappers.has(wrapper)) {
+      observedWrappers.set(wrapper, { id, timer: null });
       seenIntersectionObserver.observe(wrapper);
-      observedWrappers.add(wrapper);
     }
   }
 
@@ -1598,13 +1540,16 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn, s
   // "Clear seen" in another tab: drop this tab's copy too, or its next flush would restore it
   window.addEventListener("storage", (e) => {
     if (e.key === SEEN_STORAGE_KEY && e.newValue === null) {
-      seenStore.clear();
-      readPositions.clear();
-      clearLiveDedupeMarks();
+      resetSeenState();
     }
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") flushSeenStore();
+    if (document.hidden) {
+      stopSeenObserver();
+      flushSeenStore();
+    } else {
+      evaluateForYouDedupe();
+    }
   });
 
   // SPA navigation support

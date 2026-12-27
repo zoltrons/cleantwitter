@@ -85,6 +85,8 @@ export const LANGUAGE_PRESETS = Object.freeze([
 export const STORAGE_KEY = "cleantwitter_settings_v1";
 export const SEEN_STORAGE_KEY = "cleantwitter_seen_foryou_v1";
 export const SEEN_LOCAL_KEY = "cleantwitter_seen_local_v1";
+export const MAX_SEEN_IDS = 5000;
+export const SEEN_TTL_SEC = 48 * 60 * 60;
 export const SETTINGS_META_KEY = "cleantwitter_settings_meta_v1";
 export const SYNC_CONFIG_KEY = "cleantwitter_sync_config_v1";
 export const DEFAULT_SYNC_ENDPOINT = "https://cleantwitter-sync.2g8nbyrb.workers.dev";
@@ -226,4 +228,43 @@ export function extractRedirectFromHtml(html) {
   const title = html.match(TITLE_URL_RE);
   if (title?.[1]) return decodeHtmlEntities(title[1].trim());
   return null;
+}
+
+export function mergeSeenEntries(localEntries, localClearedAt = 0, remoteEntries = [], remoteClearedAt = 0, nowSec = Math.floor(Date.now() / 1000)) {
+  const clearedAt = Math.max(
+    Math.floor(Number(localClearedAt) || 0),
+    Math.floor(Number(remoteClearedAt) || 0)
+  );
+  const minTs = Math.max(nowSec - SEEN_TTL_SEC, clearedAt);
+
+  const map = new Map();
+  const addList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (!Array.isArray(e) || typeof e[0] !== "string" || !Number.isFinite(e[1])) continue;
+      if (!/^\d{1,20}$/.test(e[0])) continue;
+      const ts = Math.floor(e[1]);
+      if (ts <= minTs) continue;
+      const prev = map.get(e[0]);
+      if (prev === undefined || ts > prev) map.set(e[0], ts);
+    }
+  };
+
+  addList(localEntries);
+  addList(remoteEntries);
+
+  const entries = [...map.entries()];
+  entries.sort((a, b) => a[1] - b[1]); // newest last (matches runtime.js & page-hook.js)
+  const trimmed = entries.length > MAX_SEEN_IDS ? entries.slice(-MAX_SEEN_IDS) : entries;
+
+  return { entries: trimmed, clearedAt };
+}
+
+export function seenSetsEqual(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
+  }
+  return true;
 }

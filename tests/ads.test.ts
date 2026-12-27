@@ -190,6 +190,18 @@ test("For You restores distinct prior tweets after fresh posts and keeps cursors
   expect([...deliveredInSession].sort()).toEqual(["1", "2", "3"]);
 });
 
+test("For You keeps recent deliveries bounded without losing duplicates within a batch", async () => {
+  const { filterHomeTimelinePayload } = await import("../src/page-hook.js");
+  const deliveredInSession = new Set(Array.from({ length: 4999 }, (_, i) => String(i)));
+  const entries = [tweet("0"), tweet("4999"), tweet("5000"), tweet("0"), tweet("5000")];
+  const raw = JSON.stringify({ data: { home: { home_timeline_urt: { instructions: [{ entries }] } } } });
+  const { text } = filterHomeTimelinePayload(raw, "HomeTimeline", { deliveredInSession });
+  expect(JSON.parse(text).data.home.home_timeline_urt.instructions[0].entries).toEqual(entries.slice(1, 3));
+  expect(deliveredInSession.size).toBe(5000);
+  expect(deliveredInSession.has("0")).toBe(false);
+  expect(deliveredInSession.has("5000")).toBe(true);
+});
+
 test("For You requests report dwell-seen IDs in seenTweetIds without dropping X's own", async () => {
   const { addSeenTweetIds } = await import("../src/page-hook.js");
   const body = JSON.stringify({ queryId: "q", variables: { cursor: "c", seenTweetIds: ["9"] } });
@@ -199,6 +211,8 @@ test("For You requests report dwell-seen IDs in seenTweetIds without dropping X'
   expect(vars.seenTweetIds.length).toBe(301);
   expect(vars.seenTweetIds.at(-1)).toBe("399");
   expect(vars.cursor).toBe("c");
+  const encoded = JSON.stringify({ variables: JSON.stringify({ cursor: "next" }) });
+  expect(JSON.parse(JSON.parse(addSeenTweetIds(encoded, ["1"])).variables)).toEqual({ cursor: "next", seenTweetIds: ["1"] });
   expect(addSeenTweetIds("not json", ids)).toBe("not json");
   expect(addSeenTweetIds(body, [])).toBe(body);
 });
@@ -247,9 +261,15 @@ test("For You GET uses the latest reads, preserves the cursor and only sends IDs
   const other = url.replace("x.com", "example.org");
   await page.fetch(following);
   await page.fetch(other);
+  const relative = url.slice("https://x.com".length);
+  const base = win.document.createElement("base");
+  base.href = "https://example.org/";
+  win.document.head.appendChild(base);
+  await page.fetch(relative);
+  base.remove();
   win.document.documentElement.setAttribute("data-ct-dedupe-foryou", "0");
   await page.fetch(url);
-  expect(urls.slice(1)).toEqual([following, other, url]);
+  expect(urls.slice(1)).toEqual([following, other, relative, url]);
   win.localStorage.clear();
 });
 
@@ -271,6 +291,27 @@ test("For You keeps a read row on Back but hides it when X prepends a new batch"
   clearSeenForYou();
   processSubtree(main);
   expect(main.querySelector("div")!.hasAttribute("data-ct-deduped")).toBe(false);
+});
+
+test("a live sync preserves the current row only in its original position", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage });
+  const { loadSeenStore, mergeExternalSeen, applySettings, processSubtree, getSeenCount } = await import("../src/runtime.js");
+  win.document.body.innerHTML = '<button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button><main>' +
+    [1, 2, 3, 4].map(id => `<li data-index="${id}"><div data-href="/user/status/${id}"></div></li>`).join("") + '</main>';
+  loadSeenStore();
+  applySettings({ dedupeForYou: true, classicBird: false });
+  const first = win.document.querySelector("li")!;
+  const now = Math.floor(Date.now() / 1000);
+  mergeExternalSeen([["1", now]]);
+  processSubtree(first);
+  expect(first.querySelector("[data-ct-deduped]")).toBeNull();
+  first.dataset.index = "7";
+  processSubtree(first);
+  expect(first.querySelector("[data-ct-deduped]")).not.toBeNull();
+  mergeExternalSeen([], now);
+  expect(first.querySelector("[data-ct-deduped]")).toBeNull();
+  expect(getSeenCount()).toBe(0);
 });
 
 test("DOM floor never restores a second copy of a previously seen tweet", async () => {
@@ -440,19 +481,64 @@ test("seen store merges reads from other tabs instead of overwriting them, newes
   loadSeenStore();
 });
 
-test("rows removed from the feed are unobserved so they can be garbage collected", async () => {
+test("local reads obey the same 48-hour and 5,000-ID limits as sync", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  const { SEEN_STORAGE_KEY } = await import("../src/config.js");
+  const { loadSeenStore, getSeenCount, getSeenEntries } = await import("../src/runtime.js");
+  Object.assign(globalThis, { localStorage: win.localStorage });
+  const now = Math.floor(Date.now() / 1000);
+  for (const count of [4999, 5000, 5001]) {
+    const data = Array.from({ length: count }, (_, i) => [String(i), now - i]);
+    win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(data));
+    loadSeenStore();
+    expect(getSeenCount()).toBe(Math.min(count, 5000));
+    expect(getSeenEntries()[0][0]).toBe(String(Math.min(count, 5000) - 1));
+  }
+  win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([["1", now - 172800], ["2", now - 172801], ["bad", now], ["3", now]]));
+  loadSeenStore();
+  expect(getSeenEntries()).toEqual([["3", now]]);
+  win.localStorage.clear();
+  loadSeenStore();
+});
+
+test("removed rows are unobserved and recycled rows start a new dwell period", async () => {
   const win = new Window({ url: "https://x.com/home" });
   const observed = new Set<any>();
-  class FakeIO { observe(el: any) { observed.add(el); } unobserve(el: any) { observed.delete(el); } }
+  const starts: string[] = [];
+  let report: (entries: any[]) => void;
+  class FakeIO {
+    constructor(callback: typeof report) { report = callback; }
+    observe(el: any) {
+      if (!observed.has(el)) starts.push(el.dataset.href);
+      observed.add(el);
+    }
+    unobserve(el: any) { observed.delete(el); }
+    disconnect() { observed.clear(); }
+  }
   Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage, IntersectionObserver: FakeIO });
   win.document.body.innerHTML = '<button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button><main>' +
     '<li data-index="0"><div data-href="/u/status/11"></div></li><li data-index="1"><div data-href="/u/status/12"></div></li></main>';
-  const { applySettings, processSubtree } = await import("../src/runtime.js");
+  const { applySettings, processSubtree, loadSeenStore, getSeenEntries, clearSeenForYou } = await import("../src/runtime.js");
+  loadSeenStore();
   applySettings({ classicBird: false, dedupeForYou: true, blockedLangs: [] });
   expect(observed.size).toBe(2);
+  const [first, second] = [...observed];
+  const visible = (target: any) => ({ target, isIntersecting: true, intersectionRatio: 0.5 });
+  report!([visible(first), visible(second)]);
   win.document.querySelector('li[data-index="0"]')!.remove();
   processSubtree(win.document.querySelector("main"));
   expect([...observed].map((el) => el.getAttribute("data-href"))).toEqual(["/u/status/12"]);
+  win.document.querySelector("div")!.setAttribute("data-href", "/u/status/13");
+  processSubtree(win.document.querySelector("main"));
+  expect(starts).toEqual(["/u/status/11", "/u/status/12", "/u/status/13"]);
+  report!([visible(second)]);
+  await new Promise(resolve => setTimeout(resolve, 1550));
+  expect(getSeenEntries().map(([id]) => id)).toEqual(["13"]);
+  expect(observed.size).toBe(0);
+  clearSeenForYou();
+  expect(observed.size).toBe(1);
+  applySettings({ classicBird: false, dedupeForYou: false });
+  expect(observed.size).toBe(0);
   delete (globalThis as any).IntersectionObserver;
 });
 
@@ -480,6 +566,9 @@ test("clearing seen posts in another tab is not undone by this tab", async () =>
   expect(getSeenCount()).toBe(0);
   markTweetSeen("8");
   flushSeenStore();
+  expect(JSON.parse(win.localStorage.getItem(SEEN_STORAGE_KEY)!).map((e: any) => e[0])).toEqual(["8"]);
+  // Another tab can save new reads before the queued clear event reaches us.
+  win.dispatchEvent(new win.StorageEvent("storage", { key: SEEN_STORAGE_KEY, newValue: null }));
   expect(JSON.parse(win.localStorage.getItem(SEEN_STORAGE_KEY)!).map((e: any) => e[0])).toEqual(["8"]);
   win.localStorage.clear();
 });
