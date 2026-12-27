@@ -426,15 +426,13 @@ export function mergeLwwSettings(localLww, remoteLww) {
     const locT = typeof loc.t === "number" ? loc.t : 0;
     const remT = typeof rem.t === "number" ? rem.t : 0;
 
-    if (remT > locT) {
+    // Same millisecond on two devices: choose the same winner in either direction.
+    if (remT > locT || (remT === locT && JSON.stringify(remVal) > JSON.stringify(locVal))) {
       merged[key] = { v: remVal, t: remT };
-      if (!valuesEqual(locVal, remVal)) localChanged = true;
-    } else if (locT > remT) {
-      merged[key] = { v: locVal, t: locT };
-      if (!valuesEqual(locVal, remVal)) remoteChanged = true;
+      localChanged = true;
     } else {
-      // Equal timestamps: deterministic tie-break (keep local to avoid flip-flopping)
       merged[key] = { v: locVal, t: locT };
+      if (locT !== remT || !valuesEqual(locVal, remVal)) remoteChanged = true;
     }
   }
 

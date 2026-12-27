@@ -156,20 +156,22 @@ export default {
       .first();
 
     if (!existing) {
-      if (ifMatch && ifMatch !== "*") return empty(412);
+      if (ifMatch) return empty(412);
 
       const maxSlots = Math.max(1, Number(env.MAX_SLOTS) || DEFAULT_MAX_SLOTS);
       try {
         const ins = await db
           .prepare(
-            "INSERT INTO blobs (slot, auth_hash, etag, body) SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM blobs) < ?"
+            "INSERT INTO blobs (slot, auth_hash, etag, body) SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM blobs) < ? ON CONFLICT(slot) DO NOTHING"
           )
           .bind(slot, authHash, newEtag, body, maxSlots)
           .run();
-        if (!ins?.meta?.changes) return empty(403);
+        if (!ins.meta.changes) {
+          const raced = await db.prepare("SELECT slot FROM blobs WHERE slot = ?").bind(slot).first();
+          return empty(raced ? 412 : 403);
+        }
       } catch {
-        // Concurrent insert raced with us on PRIMARY KEY(slot)
-        return empty(412);
+        return empty(500);
       }
       return empty(200, { etag: `"${newEtag}"` });
     }
@@ -184,10 +186,11 @@ export default {
         .run();
       if (!res?.meta?.changes) return empty(412, { etag: `"${existing.etag}"` });
     } else {
-      await db
+      const res = await db
         .prepare("UPDATE blobs SET etag = ?, body = ? WHERE slot = ? AND auth_hash = ?")
         .bind(newEtag, body, slot, authHash)
         .run();
+      if (!res.meta.changes) return empty(412);
     }
 
     return empty(200, { etag: `"${newEtag}"` });

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_SYNC_ENDPOINT, DEFAULTS } from "../src/config.js";
 import {
@@ -13,6 +14,7 @@ import {
   fromLwwSettings,
   generateSyncKey,
   mergeSyncStates,
+  mergeLwwSettings,
   parseSetupInput,
   toLwwSettings,
 } from "../src/sync-core.js";
@@ -178,65 +180,40 @@ describe("sync-core conflict-free merge", () => {
   });
 });
 
-describe("sync-worker D1 blind blob API", () => {
-  function createMockD1() {
-    const rows = new Map<string, { slot: string; auth_hash: string; etag: string; body: Uint8Array }>();
-    return {
-      prepare(sql: string) {
-        return {
-          bind(...params: any[]) {
-            return {
-              async first() {
-                if (sql.startsWith("SELECT COUNT(*)")) return { n: rows.size };
-                if (sql.includes("FROM blobs WHERE slot = ?")) {
-                  const row = rows.get(params[0]);
-                  if (!row) return null;
-                  return { ...row, body: Array.from(row.body) }; // mimic D1 number[] BLOB output
-                }
-                return null;
-              },
-              async run() {
-                if (sql.startsWith("INSERT INTO blobs")) {
-                  const [slot, auth_hash, etag, body, maxSlots] = params;
-                  if (typeof maxSlots === "number" && rows.size >= maxSlots) {
-                    return { meta: { changes: 0 } };
-                  }
-                  if (rows.has(slot)) throw new Error("UNIQUE constraint failed");
-                  rows.set(slot, { slot, auth_hash, etag, body: new Uint8Array(body) });
-                  return { meta: { changes: 1 } };
-                }
-                if (sql.startsWith("UPDATE blobs")) {
-                  const [etag, body, slot, auth_hash, expectedEtag] = params;
-                  const row = rows.get(slot);
-                  if (!row || row.auth_hash !== auth_hash) return { meta: { changes: 0 } };
-                  if (expectedEtag !== undefined && row.etag !== expectedEtag) return { meta: { changes: 0 } };
-                  rows.set(slot, { slot, auth_hash, etag, body: new Uint8Array(body) });
-                  return { meta: { changes: 1 } };
-                }
-                if (sql.startsWith("DELETE FROM blobs")) {
-                  const [slot, auth_hash] = params;
-                  const row = rows.get(slot);
-                  if (row && row.auth_hash === auth_hash) {
-                    rows.delete(slot);
-                    return { meta: { changes: 1 } };
-                  }
-                  return { meta: { changes: 0 } };
-                }
-                return { meta: { changes: 0 } };
-              },
-            };
-          },
-          async first() {
-            if (sql.startsWith("SELECT COUNT(*)")) return { n: rows.size };
-            return null;
-          },
-        };
-      },
-    };
-  }
+test("setting clocks converge even with identical values or simultaneous edits", () => {
+  const prefs = (t: number, v: boolean) => toLwwSettings({ zenMode: v }, { zenMode: t });
+  const newer = mergeLwwSettings(prefs(0, false), prefs(20, false));
+  expect(newer.localChanged).toBe(true);
+  expect(mergeLwwSettings(newer.merged, prefs(10, true)).merged.zenMode).toEqual({ t: 20, v: false });
+  expect(mergeLwwSettings(prefs(20, false), prefs(0, false)).remoteChanged).toBe(true);
+  const a = mergeLwwSettings(prefs(20, true), prefs(20, false));
+  const b = mergeLwwSettings(prefs(20, false), prefs(20, true));
+  expect(a.merged).toEqual(b.merged);
+  expect(a.localChanged !== b.localChanged).toBe(true);
+});
 
+const schema = await Bun.file(new URL("../sync-worker/schema.sql", import.meta.url)).text();
+
+function createD1() {
+  const sql = new Database(":memory:");
+  sql.run(schema);
+  return {
+    sql,
+    prepare(query: string) {
+      const statement = sql.query(query);
+      return {
+        bind: (...params: any[]) => ({
+          first: () => statement.get(...params),
+          run: () => ({ meta: statement.run(...params) }),
+        }),
+      };
+    },
+  };
+}
+
+describe("sync-worker D1 blind blob API", () => {
   test("full GET / PUT / 304 / 401 / 412 / MAX_SLOTS / DELETE lifecycle", async () => {
-    const env = { DB: createMockD1(), MAX_SLOTS: "1" };
+    const env = { DB: createD1(), MAX_SLOTS: "1" };
     const creds = await deriveSyncCredentials(generateSyncKey());
     const url = `https://sync.test/v1/blob/${creds.slotId}`;
     const auth = `Bearer ${creds.authToken}`;
@@ -247,6 +224,11 @@ describe("sync-worker D1 blind blob API", () => {
     expect((await worker.fetch(new Request(url), env)).status).toBe(401);
     // Missing slot -> 404
     expect((await worker.fetch(new Request(url, { headers: { Authorization: auth } }), env)).status).toBe(404);
+
+    const conditional = new Request(url, {
+      method: "PUT", headers: { Authorization: auth, "If-Match": "*" }, body: "x",
+    });
+    expect((await worker.fetch(conditional, env)).status).toBe(412);
 
     // First PUT creates slot
     const wire1 = await encryptSyncState(
@@ -332,6 +314,11 @@ describe("sync-worker D1 blind blob API", () => {
     expect(del.status).toBe(204);
     expect((await worker.fetch(new Request(url, { headers: { Authorization: auth } }), env)).status).toBe(404);
 
+    env.DB.sql.run("CREATE TRIGGER fail_insert BEFORE INSERT ON blobs BEGIN SELECT RAISE(ABORT, 'unavailable'); END");
+    expect((await worker.fetch(new Request(url, {
+      method: "PUT", headers: { Authorization: auth }, body: wire1,
+    }), env)).status).toBe(500);
+
     // Oversized streamed body without Content-Length -> 413
     const hugeStream = new ReadableStream({
       start(controller) {
@@ -405,68 +392,20 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
     return { chromeMock, syncStore, localStore, fetchImpl };
   }
 
-  function createSharedD1() {
-    const rows = new Map<string, { slot: string; auth_hash: string; etag: string; body: Uint8Array }>();
-    return {
-      rows,
-      db: {
-        prepare(sql: string) {
-          return {
-            bind(...params: any[]) {
-              return {
-                async first() {
-                  if (sql.includes("FROM blobs WHERE slot = ?")) {
-                    const r = rows.get(params[0]);
-                    return r ? { ...r, body: Array.from(r.body) } : null;
-                  }
-                  return null;
-                },
-                async run() {
-                  if (sql.startsWith("INSERT INTO blobs")) {
-                    const [slot, auth_hash, etag, body, maxSlots] = params;
-                    if (typeof maxSlots === "number" && rows.size >= maxSlots) return { meta: { changes: 0 } };
-                    if (rows.has(slot)) throw new Error("UNIQUE");
-                    rows.set(slot, { slot, auth_hash, etag, body: new Uint8Array(body) });
-                    return { meta: { changes: 1 } };
-                  }
-                  if (sql.startsWith("UPDATE blobs")) {
-                    const [etag, body, slot, auth_hash, expectedEtag] = params;
-                    const r = rows.get(slot);
-                    if (!r || r.auth_hash !== auth_hash) return { meta: { changes: 0 } };
-                    if (expectedEtag !== undefined && r.etag !== expectedEtag) return { meta: { changes: 0 } };
-                    rows.set(slot, { slot, auth_hash, etag, body: new Uint8Array(body) });
-                    return { meta: { changes: 1 } };
-                  }
-                  if (sql.startsWith("DELETE FROM blobs")) {
-                    const [slot, auth_hash] = params;
-                    const r = rows.get(slot);
-                    if (r && r.auth_hash === auth_hash) {
-                      rows.delete(slot);
-                      return { meta: { changes: 1 } };
-                    }
-                    return { meta: { changes: 0 } };
-                  }
-                  return { meta: { changes: 0 } };
-                },
-              };
-            },
-          };
-        },
-      },
-    };
-  }
-
   test("handles 412 conflict retry, mid-flight dirty edits, anti-rollback, and unexpected 404", async () => {
-    const { db, rows } = createSharedD1();
+    const db = createD1();
     const workerEnv = { DB: db, MAX_SLOTS: "16" };
+    let conflicts = 0;
     let onNextPut: (() => void) | null = null;
     const mockFetch: any = async (url: string, init?: RequestInit) => {
       if (init?.method === "PUT" && onNextPut) {
         const cb = onNextPut;
         onNextPut = null;
-        cb();
+        await cb();
       }
-      return worker.fetch(new Request(url, init), workerEnv);
+      const response = await worker.fetch(new Request(url, init), workerEnv);
+      if (response.status === 412) conflicts++;
+      return response;
     };
 
     const origChrome = (globalThis as any).chrome;
@@ -504,8 +443,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(await handleSyncMessage({ type: "CT_SYNC_STATE", status: st1 }, popupSender)).toBeUndefined();
 
       // Snapshot rev 1 blob on the server to simulate a later rollback attack
-      const [slotKey] = [...rows.keys()];
-      const rev1Row = { ...rows.get(slotKey)!, body: new Uint8Array(rows.get(slotKey)!.body) };
+      const rev1Row = db.sql.query("SELECT etag, body FROM blobs").get() as {etag: string, body: Uint8Array};
 
       // Simulate a mid-flight seen tweet arriving DURING PUT: dirty must stay true!
       await handleSyncMessage({ type: "CT_SEEN_PUSH", entries: [["5002", nowSec - 5]] }, xSender);
@@ -531,15 +469,42 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(stUnchanged.lastOp).toBe("unchanged");
       expect(stUnchanged.lastSummary).toBe("Up to date");
 
+      // A second device writes its own read between this browser's GET and PUT.
+      const creds = await deriveSyncCredentials(key);
+      const url = DEFAULT_SYNC_ENDPOINT + "/v1/blob/" + creds.slotId;
+      const headers = { Authorization: "Bearer " + creds.authToken };
+      const readRemote = async () => {
+        const res = await worker.fetch(new Request(url, { headers }), workerEnv);
+        const state = await decryptSyncState(new Uint8Array(await res.arrayBuffer()), creds);
+        return { state, etag: res.headers.get("etag")! };
+      };
+      await handleSyncMessage({ type: "CT_SEEN_PUSH", entries: [["5004", nowSec]] }, xSender);
+      onNextPut = async () => {
+        const { state, etag } = await readRemote();
+        state.seen.push(["5005", nowSec]);
+        const body = await encryptSyncState({ ...state, rev: state.rev + 1 }, creds);
+        const other = await worker.fetch(new Request(url, {
+          method: "PUT", headers: { ...headers, "If-Match": etag }, body,
+        }), workerEnv);
+        expect(other.status).toBe(200);
+      };
+      const retried = await handleSyncMessage({ type: "CT_SYNC_NOW" }, popupSender);
+      expect(conflicts).toBe(1);
+      expect(retried.lastRev).toBe(5);
+      expect(retried.seenCount).toBe(5);
+      const savedIds = (await readRemote()).state.seen.map(([id]) => id);
+      expect(savedIds).toContain("5004");
+      expect(savedIds).toContain("5005");
+
       // Adversarial server rolls back DB to rev 1 -> client MUST reject!
-      rows.set(slotKey, rev1Row);
+      db.sql.query("UPDATE blobs SET etag = ?, body = ?").run(rev1Row.etag, rev1Row.body);
       const stRollback: any = await handleSyncMessage({ type: "CT_SYNC_NOW" }, popupSender);
       expect(stRollback.lastError).toMatch(/rollback/i);
-      expect(stRollback.lastRev).toBe(3); // local rev untouched
+      expect(stRollback.lastRev).toBe(5); // local rev untouched
       expect(syncStore.get("cleantwitter_settings_v1").theme).toBe("lights-out");
 
       // Adversarial server deletes blob unexpectedly -> client rejects 404 when lastRev > 0!
-      rows.delete(slotKey);
+      db.sql.run("DELETE FROM blobs");
       const stMissing: any = await handleSyncMessage({ type: "CT_SYNC_NOW" }, popupSender);
       expect(stMissing.lastError).toMatch(/missing/i);
 
@@ -550,7 +515,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       );
       expect(stRecovered.lastError).toBeNull();
       expect(stRecovered.lastRev).toBe(1);
-      expect(localStore.get("cleantwitter_seen_local_v1").entries.length).toBe(3);
+      expect(localStore.get("cleantwitter_seen_local_v1").entries.length).toBe(5);
 
       // Clean wipe removes server blob & disables sync
       const stWiped: any = await handleSyncMessage({ type: "CT_SYNC_WIPE_REMOTE" }, popupSender);
@@ -558,7 +523,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(stWiped.lastRev).toBe(0);
       expect(stWiped.lastOp).toBeNull();
       expect(stWiped.lastSummary).toBe("");
-      expect(rows.size).toBe(0);
+      expect(db.sql.query("SELECT slot FROM blobs").get()).toBeNull();
     } finally {
       (globalThis as any).chrome = origChrome;
       globalThis.fetch = origFetch;
