@@ -86,7 +86,7 @@ let asyncTcoResolver = null;
 
 // For You deduplication state
 let seenStore = new Map(); // tweetId -> unix timestamp (seconds)
-let previouslySeen = new Set(); // frozen snapshot from PRIOR page load ONLY (never wipes active session)
+const readPositions = new Map(); // Keep the original row on Back, even if X remounts it.
 const dwellTimers = new Map(); // tweetId -> timeout handle
 let seenDirty = false;
 let seenFlushTimer = null;
@@ -785,7 +785,7 @@ export function loadSeenStore() {
       }
     }
   } catch {}
-  previouslySeen = new Set(seenStore.keys());
+  readPositions.clear();
 }
 
 export function flushSeenStore() {
@@ -837,7 +837,7 @@ export function mergeExternalSeen(entries, clearedAt = 0, { applyToPreviouslySee
   for (const [id, ts] of [...seenStore.entries()]) {
     if (ts <= minTs) {
       seenStore.delete(id);
-      previouslySeen.delete(id);
+      readPositions.delete(id);
       changed = true;
     }
   }
@@ -852,7 +852,6 @@ export function mergeExternalSeen(entries, clearedAt = 0, { applyToPreviouslySee
       const prev = seenStore.get(e[0]);
       if (prev === undefined || ts > prev) {
         seenStore.set(e[0], ts);
-        if (applyToPreviouslySeen) previouslySeen.add(e[0]);
         added = true;
         changed = true;
       }
@@ -891,11 +890,12 @@ function scheduleSeenFlush() {
   seenFlushTimer = setTimeout(flushSeenStore, 3000);
 }
 
-export function markTweetSeen(tweetId) {
+export function markTweetSeen(tweetId, index) {
   if (!tweetId) return;
   const nowSec = Math.floor(Date.now() / 1000);
   seenStore.delete(tweetId);
   seenStore.set(tweetId, nowSec);
+  boundedMapSet(readPositions, tweetId, index, MAX_SEEN_IDS);
   if (seenStore.size > MAX_SEEN_IDS) {
     const oldest = seenStore.keys().next().value;
     if (oldest !== undefined) seenStore.delete(oldest);
@@ -909,7 +909,7 @@ export function getSeenCount() {
 
 export function clearSeenForYou({ notifySync = true } = {}) {
   seenStore.clear();
-  previouslySeen.clear();
+  readPositions.clear();
   for (const timer of dwellTimers.values()) clearTimeout(timer);
   dwellTimers.clear();
   seenDirty = false;
@@ -960,7 +960,7 @@ function ensureSeenObserver() {
               dwellTimers.delete(id);
               if (wrapper.isConnected && isForYouActive() &&
                   extractTweetIdFromWrapper(wrapper) === id && !wrapper.hasAttribute("data-ct-deduped")) {
-                markTweetSeen(id);
+                markTweetSeen(id, wrapper.closest("li[data-index]")?.dataset.index);
                 seenIntersectionObserver?.unobserve(wrapper);
                 observedWrappers.delete(wrapper);
               }
@@ -1007,8 +1007,6 @@ function evaluateForYouDedupe() {
     return;
   }
 
-  // Note: NEVER re-snapshot seenStore into previouslySeen here!
-  // Otherwise clicking a tweet and pressing Back wipes out the feed you were just reading.
   wasForYouActive = true;
 
   ensureSeenObserver();
@@ -1028,8 +1026,11 @@ function evaluateForYouDedupe() {
     const id = extractTweetIdFromWrapper(wrapper);
     if (!id) continue;
 
-    // 1. Exact duplicate already rendered in the same live For You DOM -> always collapse
-    if (liveSeenInFeed.has(id)) {
+    // X prepends new batches on refresh, then remounts old rows at higher indices.
+    const seen = seenStore.has(id);
+    const readIndex = seen ? readPositions.get(id) : undefined;
+    const moved = readIndex != null && readIndex !== wrapper.closest("li[data-index]")?.dataset.index;
+    if (liveSeenInFeed.has(id) || moved) {
       if (wrapper.getAttribute("data-ct-deduped") !== "1") {
         wrapper.setAttribute("data-ct-deduped", "1");
       }
@@ -1038,8 +1039,8 @@ function evaluateForYouDedupe() {
 
     liveSeenInFeed.add(id);
 
-    // 2. Previously seen in a PRIOR session -> soft-collapse (subject to safety floor)
-    if (previouslySeen.has(id)) {
+    // Reads from earlier loads and other devices remain subject to the feed floor.
+    if (seen && !readPositions.has(id)) {
       softPriorWrappers.push(wrapper);
       if (wrapper.getAttribute("data-ct-deduped") !== "1") {
         wrapper.setAttribute("data-ct-deduped", "1");
@@ -1051,7 +1052,7 @@ function evaluateForYouDedupe() {
     if (wrapper.hasAttribute("data-ct-deduped")) {
       wrapper.removeAttribute("data-ct-deduped");
     }
-    if (seenIntersectionObserver && wrapper.dataset.ctObservedId !== id) {
+    if (!seen && seenIntersectionObserver && (!observedWrappers.has(wrapper) || wrapper.dataset.ctObservedId !== id)) {
       wrapper.dataset.ctObservedId = id;
       seenIntersectionObserver.observe(wrapper);
       observedWrappers.add(wrapper);
@@ -1190,6 +1191,13 @@ function attachDomObserver() {
     for (let i = 0; i < mutations.length; i++) {
       const mutation = mutations[i];
       if (mutation.type === "attributes") {
+        if (mutation.attributeName === "data-index") {
+          if (currentSettings.dedupeForYou && mutation.target.tagName === "LI") {
+            pendingNodes.add(mutation.target);
+            added = true;
+          }
+          continue;
+        }
         const row = mutation.target.closest(POST_SELECTOR);
         if (row) languageRows.add(row);
         if (mutation.attributeName === "data-href") {
@@ -1232,7 +1240,7 @@ function attachDomObserver() {
   domObserver.observe(target, {
     childList: true,
     subtree: true,
-    attributeFilter: ["data-href", "lang"],
+    attributeFilter: ["data-href", "data-index", "lang"],
     attributes: true,
   });
 
@@ -1591,7 +1599,7 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn, s
   window.addEventListener("storage", (e) => {
     if (e.key === SEEN_STORAGE_KEY && e.newValue === null) {
       seenStore.clear();
-      previouslySeen.clear();
+      readPositions.clear();
       clearLiveDedupeMarks();
     }
   });

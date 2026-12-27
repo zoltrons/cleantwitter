@@ -158,7 +158,8 @@ function isTcoUrl(url) {
 }
 
 let cachedSeenRaw = null;
-let cachedSeenIds = [];
+let cachedSeenIds = new Set();
+let cachedSeenUntil = 0;
 
 /** Snapshot previously-seen For You tweet IDs (cached by raw storage string to avoid re-parsing). */
 function loadPriorSeenSnapshot() {
@@ -167,25 +168,28 @@ function loadPriorSeenSnapshot() {
     const raw = localStorage.getItem(SEEN_STORAGE_KEY);
     if (!raw) {
       cachedSeenRaw = null;
-      cachedSeenIds = [];
-      return new Set();
+      cachedSeenIds.clear();
+      return cachedSeenIds;
     }
-    if (raw === cachedSeenRaw) return new Set(cachedSeenIds);
+    if (raw === cachedSeenRaw && nowSec <= cachedSeenUntil) return cachedSeenIds;
     const parsed = JSON.parse(raw);
-    const ids = [];
+    const ids = new Set();
+    let expires = Infinity;
     if (Array.isArray(parsed)) {
       for (let i = 0; i < parsed.length; i++) {
         const item = parsed[i];
-        if (Array.isArray(item) && typeof item[0] === "string" && typeof item[1] === "number") {
-          if (nowSec - item[1] <= SEEN_TTL_SEC) {
-            ids.push(item[0]);
-          }
+        if (!Array.isArray(item)) continue;
+        const [id, ts] = item;
+        if (typeof id === "string" && /^\d{1,20}$/.test(id) && typeof ts === "number" && nowSec - ts <= SEEN_TTL_SEC) {
+          ids.add(id);
+          expires = Math.min(expires, ts + SEEN_TTL_SEC);
         }
       }
     }
     cachedSeenRaw = raw;
     cachedSeenIds = ids;
-    return new Set(ids);
+    cachedSeenUntil = expires;
+    return ids;
   } catch {}
   return new Set();
 }
@@ -215,24 +219,48 @@ export function parseGraphqlVariables(url, body) {
   return null;
 }
 
-/**
- * X learns what you've already read from impression telemetry, which the privacy shield blocks,
- * so For You keeps re-serving the same posts. Report the dwell-confirmed seen IDs in the
- * request's own `seenTweetIds` instead (newest last; server excludes them).
- */
+function mergeSeenIds(vars, seenIds, limit = 300) {
+  const own = Array.isArray(vars.seenTweetIds) ? vars.seenTweetIds : [];
+  vars.seenTweetIds = [...new Set([...own, ...seenIds.slice(-limit)])];
+}
+
 export function addSeenTweetIds(body, seenIds) {
   if (typeof body !== "string" || seenIds.length === 0) return body;
   try {
     const parsed = JSON.parse(body);
     const vars = parsed?.variables;
-    if (!vars || typeof vars !== "object") return body;
-    const own = Array.isArray(vars.seenTweetIds) ? vars.seenTweetIds : [];
-    // shortcut: 300 IDs verified to work live (Dec 2026); raise only if X starts accepting/needing more
-    vars.seenTweetIds = [...new Set([...own, ...seenIds.slice(-300)])];
+    if (!vars || typeof vars !== "object" || Array.isArray(vars)) return body;
+    mergeSeenIds(vars, seenIds);
     return JSON.stringify(parsed);
   } catch {
     return body;
   }
+}
+
+// Only the real For You endpoint can receive the user's reading history.
+function canReportSeen(url) {
+  if (getHomeTimelineOp(url) !== "HomeTimeline" || !isForYouDedupeEnabled()) return false;
+  try {
+    const u = new URL(url, "https://x.com");
+    return /^https:\/\/(?:api\.)?(?:x|twitter)\.com$/.test(u.origin) &&
+      /^\/(?:i\/api\/)?graphql\/[^/]+\/HomeTimeline$/.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function addSeenToQuery(url) {
+  const vars = parseGraphqlVariables(url);
+  if (!vars || typeof vars !== "object" || Array.isArray(vars)) return url;
+  const u = new URL(url, "https://x.com");
+  // Allow for 20 digits plus encoded quotes and comma, keeping the request below 8 KiB.
+  const limit = Math.min(300, Math.floor((8000 - u.href.length) / 29));
+  if (limit < 1) return url;
+  const ids = [...loadPriorSeenSnapshot()];
+  if (!ids.length) return url;
+  mergeSeenIds(vars, ids, limit);
+  u.searchParams.set("variables", JSON.stringify(vars));
+  return u.href.length < 8192 ? u.href : url;
 }
 
 /** X reads viewer.data_saver_preferences.video_autoplay ("Always" | "Off" | "WiFiOnly"); force "Off". */
@@ -652,7 +680,6 @@ export function installPageHooks(win = window) {
   if (!win || win.__ctPageHooksInstalled) return;
   win.__ctPageHooksInstalled = true;
 
-  const priorSeen = loadPriorSeenSnapshot();
   const deliveredInSession = new Set();
   const loadedTimelines = new Set();
   const sentTcoKeys = new Set();
@@ -695,7 +722,6 @@ export function installPageHooks(win = window) {
     win.addEventListener?.("message", (event) => {
       if (event.source !== win) return;
       if (event.data?.__ct === "clear_seen") {
-        priorSeen.clear();
         deliveredInSession.clear();
       }
     });
@@ -758,15 +784,15 @@ export function installPageHooks(win = window) {
     const wantsMeta = rawText.includes("t.co/") || rawText.includes('"lang"');
     const homeOp = getHomeTimelineOp(url);
     if (homeOp) {
+      const dedupeForYou = homeOp === "HomeTimeline" && isForYouDedupeEnabled();
       const opts = {
         hideAds: isAdsHidden(),
-        dedupeForYou: isForYouDedupeEnabled(),
+        dedupeForYou,
         blockedLangs: getBlockedLangSet(),
-        priorSeen,
+        priorSeen: dedupeForYou ? loadPriorSeenSnapshot() : undefined,
         deliveredInSession,
       };
-      const needsFilter =
-        opts.hideAds || (homeOp === "HomeTimeline" && opts.dedupeForYou) || opts.blockedLangs.size > 0;
+      const needsFilter = opts.hideAds || dedupeForYou || opts.blockedLangs.size > 0;
       if (!needsFilter) {
         if (wantsMeta) queueMicrotask(() => emitMetadata(rawText));
         return { text: rawText, modified: false };
@@ -905,8 +931,13 @@ export function installPageHooks(win = window) {
           );
         }
 
-        if (typeof init?.body === "string" && getHomeTimelineOp(url) === "HomeTimeline" && isForYouDedupeEnabled()) {
-          init = { ...init, body: addSeenTweetIds(init.body, [...loadPriorSeenSnapshot()]) };
+        if (canReportSeen(url)) {
+          if (typeof init?.body === "string") {
+            init = { ...init, body: addSeenTweetIds(init.body, [...loadPriorSeenSnapshot()]) };
+          } else if ((init?.method || input?.method || "GET").toUpperCase() === "GET") {
+            const next = addSeenToQuery(url);
+            if (next !== url) input = input?.url ? new win.Request(next, input) : next;
+          }
         }
 
         const promise = fetchApi(input, init);
@@ -965,10 +996,12 @@ export function installPageHooks(win = window) {
         this.__ctBlocked = isPrivacyEnabled() && isTelemetryUrl(this.__ctUrl);
         this.__ctMockBody = "{}";
         if (this.__ctBlocked) return;
-        const local = sameOriginApi && sameOriginApiUrl(this.__ctUrl);
-        if (local) {
+        const next = method.toUpperCase() === "GET" && canReportSeen(this.__ctUrl)
+          ? addSeenToQuery(this.__ctUrl) : this.__ctUrl;
+        const local = sameOriginApi && sameOriginApiUrl(next);
+        if (local || next !== this.__ctUrl) {
           const args = [...arguments];
-          args[1] = local;
+          args[1] = local || next;
           return origOpen.apply(this, args);
         }
         return origOpen.apply(this, arguments);
@@ -1046,6 +1079,9 @@ export function installPageHooks(win = window) {
               },
             });
           } catch {}
+        }
+        if (typeof body === "string" && canReportSeen(this.__ctUrl)) {
+          return origSend.call(this, addSeenTweetIds(body, [...loadPriorSeenSnapshot()]));
         }
         return origSend.apply(this, arguments);
       };

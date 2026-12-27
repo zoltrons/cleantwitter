@@ -203,6 +203,76 @@ test("For You requests report dwell-seen IDs in seenTweetIds without dropping X'
   expect(addSeenTweetIds(body, [])).toBe(body);
 });
 
+test("For You GET uses the latest reads, preserves the cursor and only sends IDs to X", async () => {
+  const { installPageHooks, parseGraphqlVariables } = await import("../src/page-hook.js");
+  const { SEEN_STORAGE_KEY } = await import("../src/config.js");
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { document: win.document, localStorage: win.localStorage });
+  const entries = [tweet("1"), tweet("2"), tweet("3"), tweet("4")];
+  const urls: string[] = [];
+  class FakeXHR {
+    url = "";
+    body = "";
+    open(_method: string, url: string) { this.url = url; }
+    send(body: string) { this.body = body; }
+  }
+  const page = {
+    document: win.document, location: win.location, Response, Headers, XMLHttpRequest: FakeXHR,
+    fetch: async (url: string) => {
+      urls.push(url);
+      return Response.json({ data: { home: { home_timeline_urt: { instructions: [{ entries }] } } } });
+    },
+  };
+  installPageHooks(page);
+  const now = Math.floor(Date.now() / 1000);
+  const seen = Array.from({ length: 400 }, (_, i) => [String(2000000000000000000n + BigInt(i)), now]);
+  win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([...seen, ["1", now], ["5", now - 172801]]));
+  const params = new URLSearchParams({ variables: JSON.stringify({ cursor: "A+B=", seenTweetIds: null }), features: "ok" });
+  const url = `https://x.com/i/api/graphql/abc/HomeTimeline?${params}`;
+  const result = await (await page.fetch(url)).json();
+  const vars = parseGraphqlVariables(urls[0]);
+  expect(vars.seenTweetIds.at(-1)).toBe("1");
+  expect(vars.seenTweetIds).not.toContain("5");
+  expect(vars.cursor).toBe("A+B=");
+  expect(new URL(urls[0]).searchParams.get("features")).toBe("ok");
+  expect(urls[0].length).toBeLessThan(8192);
+  expect(result.data.home.home_timeline_urt.instructions[0].entries).toEqual(entries.slice(1));
+  const xhr = new FakeXHR();
+  xhr.open("GET", url);
+  expect(parseGraphqlVariables(xhr.url)).toEqual(vars);
+  xhr.open("POST", url.split("?")[0]);
+  xhr.send(JSON.stringify({ variables: { cursor: "next", seenTweetIds: ["9"] } }));
+  expect(JSON.parse(xhr.body).variables.seenTweetIds).toEqual(["9", ...seen.slice(-299).map(([id]) => id), "1"]);
+  const following = url.replace("HomeTimeline", "HomeLatestTimeline");
+  const other = url.replace("x.com", "example.org");
+  await page.fetch(following);
+  await page.fetch(other);
+  win.document.documentElement.setAttribute("data-ct-dedupe-foryou", "0");
+  await page.fetch(url);
+  expect(urls.slice(1)).toEqual([following, other, url]);
+  win.localStorage.clear();
+});
+
+test("For You keeps a read row on Back but hides it when X prepends a new batch", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, localStorage: win.localStorage });
+  const { loadSeenStore, markTweetSeen, applySettings, processSubtree, clearSeenForYou } = await import("../src/runtime.js");
+  const row = (index: number) => `<li data-index="${index}"><div data-href="/user/status/1001"></div></li>`;
+  win.document.body.innerHTML = '<button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button><main>' + row(0) + '</main>';
+  const main = win.document.querySelector("main")!;
+  loadSeenStore();
+  applySettings({ dedupeForYou: true, classicBird: false });
+  markTweetSeen("1001", "0");
+  for (const index of [0, 28]) {
+    main.innerHTML = row(index);
+    processSubtree(main);
+    expect(main.querySelector("div")!.hasAttribute("data-ct-deduped")).toBe(index === 28);
+  }
+  clearSeenForYou();
+  processSubtree(main);
+  expect(main.querySelector("div")!.hasAttribute("data-ct-deduped")).toBe(false);
+});
+
 test("DOM floor never restores a second copy of a previously seen tweet", async () => {
   const win = new Window({ url: "https://x.com/home" });
   const { SEEN_STORAGE_KEY } = await import("../src/config.js");
