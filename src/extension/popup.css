@@ -21,6 +21,7 @@
   --cr-on-err: #ffffff;
   --cr-toggle-border: #747775;
   --cr-toggle-track: #e1e3e1;
+  --cr-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 8l4 4 4-4' fill='none' stroke='%235f6368' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 
   color-scheme: light dark;
   accent-color: var(--cr-accent);
@@ -50,6 +51,7 @@
     --cr-on-err: #601410;
     --cr-toggle-border: #8e918f;
     --cr-toggle-track: #3c4043;
+    --cr-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6 8l4 4 4-4' fill='none' stroke='%239aa0a6' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
 
@@ -117,8 +119,12 @@ body {
 .cr-header-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+#reset-btn {
+  margin-inline-end: -8px;
 }
 
 /* Header Sync Status Chip */
@@ -127,7 +133,7 @@ body {
   align-items: center;
   gap: 6px;
   min-block-size: 26px;
-  padding: 0 9px;
+  padding: 0 10px;
   border: 1px solid var(--cr-border);
   border-radius: 100px;
   background: transparent;
@@ -169,7 +175,7 @@ body {
   color: var(--cr-err);
 }
 
-/* Status dots & spinner */
+/* Status dots & crisp spinners */
 .cr-dot {
   inline-size: 7px;
   block-size: 7px;
@@ -178,31 +184,28 @@ body {
   flex-shrink: 0;
 }
 
-.cr-status-chip[data-state="ok"] .cr-dot,
-.cr-tab-dot[data-state="ok"] {
+.cr-status-chip[data-state="ok"] .cr-dot {
   background: var(--cr-ok);
 }
 
-.cr-status-chip[data-state="dirty"] .cr-dot,
-.cr-tab-dot[data-state="dirty"] {
+.cr-status-chip[data-state="dirty"] .cr-dot {
   background: var(--cr-warn);
 }
 
-.cr-status-chip[data-state="err"] .cr-dot,
-.cr-tab-dot[data-state="err"] {
+.cr-status-chip[data-state="err"] .cr-dot {
   background: var(--cr-err);
 }
 
-.cr-status-chip[data-state="syncing"] .cr-dot,
-.cr-tab-dot[data-state="syncing"] {
+.cr-status-chip[data-state="syncing"] .cr-dot {
+  inline-size: 10px;
+  block-size: 10px;
   background: transparent;
-  border: 1.5px solid currentColor;
+  border: 1.75px solid currentColor;
   border-top-color: transparent;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .cr-status-chip[data-state="syncing"] .cr-dot,
-  .cr-tab-dot[data-state="syncing"],
   .cr-sync-icon[data-state="syncing"] {
     animation: cr-spin 0.8s linear infinite;
   }
@@ -270,27 +273,18 @@ body {
 .cr-tab[aria-selected="true"]::after {
   content: "";
   position: absolute;
-  inset: auto 12px 0;
-  border-block-end: 2px solid var(--cr-accent);
+  inset: auto 16px -1px;
+  border-block-end: 2.5px solid var(--cr-accent);
   border-radius: 2px 2px 0 0;
-}
-
-.cr-tab-dot {
-  inline-size: 6px;
-  block-size: 6px;
-}
-
-.cr-tab-dot[data-state="off"] {
-  display: none;
 }
 
 .cr-tab-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 16px;
-  block-size: 16px;
-  padding: 0 4px;
+  min-inline-size: 17px;
+  block-size: 17px;
+  padding: 0 5px;
   border-radius: 100px;
   background: var(--cr-surface-variant);
   color: var(--cr-text-secondary);
@@ -308,7 +302,7 @@ body {
 
 /* Keep padding inside child wrapper for hidden="until-found" compliance */
 .cr-panel-body {
-  padding: 6px 0 12px;
+  padding: 6px 0 10px;
 }
 
 .cr-sync-panel {
@@ -320,14 +314,23 @@ body {
 
 /* Sections & Hairline Dividers */
 .cr-section {
-  padding: 4px 0;
+  padding: 3px 0;
 }
 
 .cr-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline-end: 12px;
+  padding: 6px 16px 4px;
+}
+
+.cr-section-head .cr-section-title {
+  padding: 0;
+}
+
+.cr-section-head .cr-btn-text {
+  margin-inline-end: -8px;
+  min-block-size: 22px;
 }
 
 .cr-section-title {
@@ -357,8 +360,8 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-block-size: 36px;
-  padding: 5px 16px;
+  min-block-size: 32px;
+  padding: 4px 16px;
   cursor: pointer;
   transition: background-color 0.1s ease;
 }
@@ -391,7 +394,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 16px 6px 16px;
+  padding: 2px 16px 6px;
 }
 
 .cr-subitems[data-muted="1"] {
@@ -400,22 +403,25 @@ body {
 
 /* Native <select> styled as Chrome md-select */
 .cr-select {
+  appearance: none;
+  -webkit-appearance: none;
   min-block-size: 28px;
-  padding: 3px 8px;
+  padding: 4px 28px 4px 10px;
   border: 1px solid var(--cr-border);
   border-radius: 6px;
-  background: var(--cr-surface-variant);
+  background: var(--cr-surface-variant) var(--cr-select-arrow) no-repeat right 6px center / 16px 16px;
   color: var(--cr-text);
   font: inherit;
   font-size: 12.5px;
   cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
 }
 
 .cr-select:hover {
   border-color: var(--cr-text-secondary);
 }
 
-/* Chrome Refresh cr-toggle (Material 3 switch) */
+/* Chrome Refresh cr-toggle (exact 28x16 geometry, 1px border -> 26x14 inner box) */
 .cr-row input[type="checkbox"][role="switch"] {
   appearance: none;
   -webkit-appearance: none;
@@ -423,7 +429,7 @@ body {
   inline-size: 28px;
   block-size: 16px;
   margin: 0;
-  border: 1.5px solid var(--cr-toggle-border);
+  border: 1px solid var(--cr-toggle-border);
   border-radius: 9999px;
   background: var(--cr-toggle-track);
   flex-shrink: 0;
@@ -435,9 +441,9 @@ body {
   content: "";
   position: absolute;
   inset-block-start: 50%;
-  inset-inline-start: 1.5px;
-  inline-size: 10px;
-  block-size: 10px;
+  inset-inline-start: 3px;
+  inline-size: 8px;
+  block-size: 8px;
   border-radius: 50%;
   background: var(--cr-toggle-border);
   transform: translate(0, -50%);
@@ -492,16 +498,22 @@ body {
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
 }
 
 .cr-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: default;
 }
 
 .cr-btn-xs {
   min-block-size: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.cr-btn-input {
+  min-block-size: 30px;
   padding: 0 10px;
   font-size: 12px;
 }
@@ -547,23 +559,25 @@ body {
   color: var(--cr-err);
 }
 
-.cr-btn-danger {
-  border-color: var(--cr-border);
+.cr-btn-danger-text {
+  margin-inline-start: auto;
+  margin-inline-end: -8px;
+  padding: 0 8px;
   color: var(--cr-err);
 }
 
-.cr-btn-danger:hover:not(:disabled) {
+.cr-btn-danger-text:hover:not(:disabled) {
   background: var(--cr-err-bg);
-  border-color: transparent;
 }
 
-.cr-btn-danger[data-armed="1"] {
+.cr-btn-danger-text[data-armed="1"] {
+  margin-inline-end: 0;
+  padding: 0 12px;
   background: var(--cr-err);
-  border-color: var(--cr-err);
   color: var(--cr-on-err);
 }
 
-/* Language Filter Chips */
+/* Language Filter Chips (4x4 symmetric grid, zero reflow on toggle) */
 .cr-count-pill {
   display: inline-flex;
   align-items: center;
@@ -579,8 +593,8 @@ body {
 }
 
 .cr-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   padding: 4px 16px 8px;
 }
@@ -588,9 +602,10 @@ body {
 .cr-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  min-block-size: 26px;
-  padding: 0 9px;
+  min-block-size: 28px;
+  padding: 0 6px;
   border: 1px solid var(--cr-border);
   border-radius: 8px;
   background: transparent;
@@ -678,14 +693,13 @@ body {
 
 .cr-sync-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
 }
 
 .cr-sync-icon {
   inline-size: 10px;
   block-size: 10px;
-  margin-block-start: 4px;
   border-radius: 50%;
   background: var(--cr-text-secondary);
   flex-shrink: 0;
@@ -704,6 +718,8 @@ body {
 }
 
 .cr-sync-icon[data-state="syncing"] {
+  inline-size: 12px;
+  block-size: 12px;
   background: transparent;
   border: 2px solid var(--cr-accent);
   border-top-color: transparent;
@@ -714,7 +730,7 @@ body {
   min-inline-size: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .cr-sync-heading strong {
@@ -728,20 +744,73 @@ body {
   color: var(--cr-err);
 }
 
-/* Native <progress> bars (preserve native Chrome appearance for accent-color) */
+/* Chrome Material 3 flat <progress> bars */
 .cr-progress,
 .cr-meter {
+  appearance: none;
+  -webkit-appearance: none;
   display: block;
   inline-size: 100%;
-  block-size: 6px;
-  accent-color: var(--cr-accent);
+  block-size: 4px;
+  border: 0;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--cr-divider);
 }
 
-/* 3-stage interactive sync pipeline */
+.cr-meter::-webkit-progress-bar {
+  background: var(--cr-divider);
+  border-radius: 9999px;
+}
+
+.cr-meter::-webkit-progress-value {
+  background: var(--cr-accent);
+  border-radius: 9999px;
+}
+
+.cr-meter::-moz-progress-bar {
+  background: var(--cr-accent);
+  border-radius: 9999px;
+}
+
+/* Indeterminate M3 progress bar */
+.cr-progress::-webkit-progress-bar {
+  background: var(--cr-divider);
+  border-radius: 9999px;
+}
+
+.cr-progress:indeterminate {
+  background: var(--cr-divider)
+    linear-gradient(90deg, transparent 0%, var(--cr-accent) 45%, var(--cr-accent) 55%, transparent 100%)
+    no-repeat;
+  background-size: 45% 100%;
+  background-position: -50% 0;
+}
+
+.cr-progress:indeterminate::-webkit-progress-bar {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cr-progress:indeterminate {
+    animation: cr-indeterminate 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes cr-indeterminate {
+  0% {
+    background-position: -60% 0;
+  }
+  100% {
+    background-position: 160% 0;
+  }
+}
+
+/* 3-stage interactive sync pipeline (calm Chrome surface, dot per step, highlight only active/warn/err) */
 .cr-flow {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 
 .cr-flow-step {
@@ -767,13 +836,43 @@ body {
   background: var(--cr-hover);
 }
 
-.cr-flow-step[data-step-state="ok"] {
-  border-color: var(--cr-ok);
+.cr-flow-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--cr-text);
+  line-height: 1.25;
+}
+
+.cr-flow-name::before {
+  content: "";
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: var(--cr-text-secondary);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.cr-flow-step[data-step-state="ok"] .cr-flow-name::before {
+  background: var(--cr-ok);
+  opacity: 1;
 }
 
 .cr-flow-step[data-step-state="dirty"] {
-  border-color: var(--cr-warn);
+  border-color: transparent;
   background: var(--cr-warn-bg);
+}
+
+.cr-flow-step[data-step-state="dirty"] .cr-flow-name::before {
+  background: var(--cr-warn);
+  opacity: 1;
+}
+
+.cr-flow-step[data-step-state="dirty"] .cr-flow-meta {
+  color: var(--cr-warn);
 }
 
 .cr-flow-step[data-step-state="active"] {
@@ -781,16 +880,28 @@ body {
   background: var(--cr-accent-tonal);
 }
 
+.cr-flow-step[data-step-state="active"] .cr-flow-name::before {
+  background: var(--cr-on-accent-tonal);
+  opacity: 1;
+}
+
+.cr-flow-step[data-step-state="active"] .cr-flow-name,
+.cr-flow-step[data-step-state="active"] .cr-flow-meta {
+  color: var(--cr-on-accent-tonal);
+}
+
 .cr-flow-step[data-step-state="err"] {
-  border-color: var(--cr-err);
+  border-color: transparent;
   background: var(--cr-err-bg);
 }
 
-.cr-flow-name {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--cr-text);
-  line-height: 1.25;
+.cr-flow-step[data-step-state="err"] .cr-flow-name::before {
+  background: var(--cr-err);
+  opacity: 1;
+}
+
+.cr-flow-step[data-step-state="err"] .cr-flow-meta {
+  color: var(--cr-err);
 }
 
 .cr-flow-meta {
@@ -803,14 +914,10 @@ body {
   max-inline-size: 100%;
 }
 
-.cr-flow-step[data-step-state="active"] .cr-flow-name,
-.cr-flow-step[data-step-state="active"] .cr-flow-meta {
-  color: var(--cr-on-accent-tonal);
-}
-
 .cr-flow-sep {
   color: var(--cr-text-secondary);
-  font-size: 13px;
+  font-size: 12px;
+  opacity: 0.65;
   flex-shrink: 0;
   user-select: none;
 }
@@ -868,6 +975,11 @@ body {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+#sync-clear-seen-btn {
+  margin-inline-end: -8px;
+  min-block-size: 22px;
 }
 
 .cr-metric-label {
@@ -931,18 +1043,14 @@ body {
   white-space: nowrap;
 }
 
-/* Native <details> Disclosures with smooth animation */
-.cr-disclosure {
-  border-radius: 8px;
-}
-
+/* Native <details> Disclosures */
 .cr-disclosure-summary {
   list-style: none;
   display: flex;
   align-items: center;
   gap: 6px;
   min-block-size: 30px;
-  padding: 4px 2px;
+  padding: 5px 0;
   color: var(--cr-text);
   font-size: 12.5px;
   font-weight: 500;

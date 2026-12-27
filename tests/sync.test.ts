@@ -656,13 +656,14 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(win.document.getElementById("tab-filters")?.getAttribute("aria-selected")).toBe("true");
       expect(win.document.getElementById("panel-filters")?.hidden).toBe(false);
 
-      // Live CT_SYNC_STATE broadcast switches UI to uploading phase
+      // Live CT_SYNC_STATE broadcast switches UI to uploading phase and disables action buttons
       for (const fn of msgListeners) {
         fn({ type: "CT_SYNC_STATE", status: { ...mockStatus, syncing: true, syncPhase: "uploading" } });
       }
-      expect(win.document.getElementById("sync-headline")?.textContent).toBe("Uploading blob…");
+      expect(win.document.getElementById("sync-headline")?.textContent).toBe("Uploading…");
       expect(win.document.getElementById("flow-relay")?.dataset.stepState).toBe("active");
       expect(win.document.getElementById("sync-progress")?.hidden).toBe(false);
+      expect((win.document.getElementById("sync-now-btn") as HTMLButtonElement)?.disabled).toBe(true);
 
       // Reset to idle then click Sync now with null background response -> must recover, not freeze!
       for (const fn of msgListeners) fn({ type: "CT_SYNC_STATE", status: mockStatus });

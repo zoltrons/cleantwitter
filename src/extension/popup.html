@@ -40,7 +40,6 @@
       </button>
       <button type="button" role="tab" id="tab-sync" class="cr-tab" aria-selected="false" tabindex="-1">
         Sync
-        <span id="sync-tab-dot" class="cr-dot cr-tab-dot" data-state="off" aria-hidden="true"></span>
       </button>
     </div>
 
@@ -383,10 +382,10 @@
                   autocomplete="off"
                   spellcheck="false"
                 />
-                <button type="button" id="sync-toggle-key" class="cr-btn cr-btn-outline cr-btn-xs">
+                <button type="button" id="sync-toggle-key" class="cr-btn cr-btn-outline cr-btn-input">
                   Show
                 </button>
-                <button type="button" id="sync-gen-key" class="cr-btn cr-btn-outline cr-btn-xs">
+                <button type="button" id="sync-gen-key" class="cr-btn cr-btn-outline cr-btn-input">
                   Generate
                 </button>
               </div>
@@ -409,7 +408,7 @@
               <button
                 type="button"
                 id="sync-wipe-btn"
-                class="cr-btn cr-btn-danger"
+                class="cr-btn cr-btn-danger-text"
                 hidden
                 title="Delete encrypted data from server"
               >

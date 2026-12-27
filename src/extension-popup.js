@@ -22,7 +22,6 @@ const resetBtn = document.getElementById("reset-btn");
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 const panels = [...document.querySelectorAll('[role="tabpanel"]')];
 const filtersTabBadge = document.getElementById("filters-tab-badge");
-const syncTabDot = document.getElementById("sync-tab-dot");
 
 // General & Filters controls
 const themeSelect = document.getElementById("theme-select");
@@ -258,11 +257,11 @@ function countCustomSettings() {
 function renderSyncSettingsMeta() {
   if (!syncSettingsMeta) return;
   const custom = countCustomSettings();
-  const base = `${SETTINGS_KEYS.length} settings`;
+  const base = custom > 0 ? `${custom} custom` : "Defaults";
   if (lastSyncState.enabled && lastSyncState.dirty) {
-    syncSettingsMeta.textContent = custom > 0 ? `${custom} custom · pending` : `${base} · pending`;
+    syncSettingsMeta.textContent = `${base} · unsynced`;
   } else {
-    syncSettingsMeta.textContent = custom > 0 ? `${base} · ${custom} custom` : `${base} · defaults`;
+    syncSettingsMeta.textContent = `${base} · ${SETTINGS_KEYS.length} total`;
   }
 }
 
@@ -361,11 +360,11 @@ function phaseLabel(phase) {
     case "checking":
       return "Checking relay…";
     case "merging":
-      return "Merging changes…";
+      return "Merging updates…";
     case "encrypting":
-      return "Encrypting 64 KB…";
+      return "Encrypting…";
     case "uploading":
-      return "Uploading blob…";
+      return "Uploading…";
     default:
       return "Syncing…";
   }
@@ -478,7 +477,6 @@ function renderHeaderSync(st, state) {
       headerSyncBtn.title = "Open Sync settings";
     }
   }
-  if (syncTabDot) syncTabDot.dataset.state = state;
 }
 
 function renderFlowPipeline(st, state) {
@@ -488,7 +486,7 @@ function renderFlowPipeline(st, state) {
     flowLocal.dataset.stepState = "idle";
     flowLocalMeta.textContent = "Local only";
     flowCrypto.dataset.stepState = "idle";
-    flowCryptoMeta.textContent = "64 KB pad";
+    flowCryptoMeta.textContent = "64 KB";
     flowRelay.dataset.stepState = "idle";
     flowRelayMeta.textContent = "Off";
     return;
@@ -497,14 +495,14 @@ function renderFlowPipeline(st, state) {
   if (state === "syncing") {
     const p = st.syncPhase || "checking";
     flowLocal.dataset.stepState = p === "merging" ? "active" : "ok";
-    flowLocalMeta.textContent = p === "merging" ? "Merging…" : "Ready";
+    flowLocalMeta.textContent = p === "merging" ? "Merging" : "Ready";
     flowCrypto.dataset.stepState =
       p === "encrypting" ? "active" : p === "uploading" || p === "merging" ? "ok" : "idle";
     flowCryptoMeta.textContent =
-      p === "encrypting" ? "Encrypting…" : p === "merging" ? "Decrypted" : "64 KB pad";
+      p === "encrypting" ? "Encrypting" : p === "merging" ? "Decrypted" : "64 KB";
     flowRelay.dataset.stepState = p === "checking" || p === "uploading" ? "active" : "ok";
     flowRelayMeta.textContent =
-      p === "uploading" ? "Uploading…" : p === "checking" ? "Checking…" : st.lastRev ? `Rev ${st.lastRev}` : "Ready";
+      p === "uploading" ? "Uploading" : p === "checking" ? "Checking" : st.lastRev ? `Rev ${st.lastRev}` : "Ready";
     return;
   }
 
@@ -513,7 +511,7 @@ function renderFlowPipeline(st, state) {
     flowLocal.dataset.stepState = st.dirty ? "dirty" : "ok";
     flowLocalMeta.textContent = st.dirty ? "Unsynced" : "Saved";
     flowCrypto.dataset.stepState = isCryptoErr ? "err" : "idle";
-    flowCryptoMeta.textContent = isCryptoErr ? "Key error" : "64 KB pad";
+    flowCryptoMeta.textContent = isCryptoErr ? "Key error" : "64 KB";
     flowRelay.dataset.stepState = isCryptoErr ? "idle" : "err";
     flowRelayMeta.textContent = isCryptoErr ? "Rejected" : "Error";
     return;
@@ -533,7 +531,7 @@ function renderFlowPipeline(st, state) {
   flowLocal.dataset.stepState = "ok";
   flowLocalMeta.textContent = "Synced";
   flowCrypto.dataset.stepState = "ok";
-  flowCryptoMeta.textContent = "64 KB pad";
+  flowCryptoMeta.textContent = "64 KB";
   flowRelay.dataset.stepState = "ok";
   flowRelayMeta.textContent = st.lastRev ? `Rev ${st.lastRev}` : "Connected";
 }
@@ -598,9 +596,13 @@ function renderSyncActions(st, state) {
   }
   const hasKey = Boolean((syncKeyInput?.value || st.key || "").trim());
   const hasRemote = Boolean(st.enabled || st.lastRev > 0 || st.lastSyncAt > 0);
+  const isBusy = state === "syncing";
   if (syncCopyBtn) syncCopyBtn.hidden = !hasKey;
   if (syncDisableBtn) syncDisableBtn.hidden = !st.enabled;
   if (syncWipeBtn) syncWipeBtn.hidden = !(hasKey && hasRemote);
+  for (const btn of [syncSaveBtn, syncNowBtn, syncDisableBtn, syncWipeBtn]) {
+    if (btn) btn.disabled = isBusy;
+  }
 }
 
 function renderSyncStatus(st, hydrate = false) {
