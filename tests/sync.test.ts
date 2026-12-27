@@ -493,6 +493,32 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
     }
   });
 
+  test("legacy storage.sync errors do not break saving, and no-op edits do not dirty sync", async () => {
+    const { chromeMock, localStore } = createMockBrowserEnv();
+    chromeMock.storage.sync.get = (_keys: any, cb: any) => {
+      chromeMock.runtime.lastError = { message: "sync storage disabled" };
+      cb({});
+      chromeMock.runtime.lastError = null;
+    };
+    const old = globalThis.chrome;
+    globalThis.chrome = chromeMock;
+    try {
+      const { handleSyncMessage } = await import("../src/sync-engine.js");
+      const popup = (type: string, data = {}) => handleSyncMessage({ type, ...data }, { id: chromeMock.runtime.id });
+      expect(await popup("CT_SYNC_SETTINGS", { patch: { zenMode: true } })).toEqual({ ok: true });
+      expect(localStore.get(STORAGE_KEY).zenMode).toBe(true);
+      const seqAfterEdit = localStore.get(SYNC_CONFIG_KEY).localChangeSeq;
+      localStore.set(SYNC_CONFIG_KEY, { ...localStore.get(SYNC_CONFIG_KEY), dirty: false });
+
+      // Saving the exact same value again is a no-op (no dirty flag, no seq bump)
+      expect(await popup("CT_SYNC_SETTINGS", { patch: { zenMode: true } })).toEqual({ ok: true });
+      expect(localStore.get(SYNC_CONFIG_KEY).localChangeSeq).toBe(seqAfterEdit);
+      expect(localStore.get(SYNC_CONFIG_KEY).dirty).toBe(false);
+    } finally {
+      globalThis.chrome = old;
+    }
+  });
+
   test("handles 412 conflict retry, mid-flight dirty edits, anti-rollback, and unexpected 404", async () => {
     const db = createD1();
     const workerEnv = { DB: db, MAX_SLOTS: "16" };

@@ -81,3 +81,45 @@ test("extension history stays private, reports only recent IDs and flushes only 
     }
   }
 });
+
+test("fresh install without saved local settings still publishes seen IDs to page hook", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = '<main><button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button></main>';
+  await win.happyDOM.waitUntilComplete();
+  const now = Math.floor(Date.now() / 1000);
+  const reports: string[][] = [];
+  const chrome = {
+    storage: {
+      local: { get: (_k: any, cb: any) => cb({}) },
+      sync: { get: (_k: any, cb: any) => cb({}) },
+      onChanged: { addListener() {} },
+    },
+    runtime: {
+      onMessage: { addListener() {} },
+      sendMessage(msg: any, cb: any) {
+        if (msg.type === "CT_SEEN_GET_LOCAL") cb({ entries: [["42", now - 10]], clearedAt: 0 });
+      },
+    },
+  };
+  const original = Object.getOwnPropertyDescriptors(globalThis);
+  const env = { document: win.document, localStorage: win.localStorage };
+  Object.assign(globalThis, env);
+  try {
+    win.postMessage = (data: any) => {
+      if (data.__ct === "seen") reports.push(data.ids);
+    };
+    const globals = {
+      ...env, chrome, window: win, location: win.location, MutationObserver: win.MutationObserver,
+      setInterval() {}, setTimeout() {}, clearTimeout() {},
+    };
+    const bundle = await Bun.file(new URL("../dist/extension/content.js", import.meta.url)).text();
+    new Function(...Object.keys(globals), bundle)(...Object.values(globals));
+    expect(reports.at(-1)).toEqual(["42"]);
+  } finally {
+    await win.happyDOM.close();
+    for (const key of Object.keys(env)) {
+      if (original[key]) Object.defineProperty(globalThis, key, original[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

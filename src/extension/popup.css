@@ -293,6 +293,16 @@ body {
 }
 
 /* Scroll container & tab panels */
+#settings-error {
+  display: block;
+  padding: 6px 16px;
+  background: var(--cr-err-bg);
+  color: var(--cr-err);
+  font-size: 12px;
+  border-bottom: 1px solid var(--cr-divider);
+  flex-shrink: 0;
+}
+
 .cr-main {
   flex: 1;
   min-block-size: 0;

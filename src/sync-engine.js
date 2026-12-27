@@ -206,7 +206,10 @@ async function readLocalSeen() {
 async function readLocalSettings() {
   const local = await storageGet(chrome.storage.local, [STORAGE_KEY, SETTINGS_META_KEY]);
   // Import pre-local versions once. Never write new preferences to browser account sync.
-  const saved = local[STORAGE_KEY] ?? (await storageGet(chrome.storage.sync, STORAGE_KEY))[STORAGE_KEY];
+  let saved = local[STORAGE_KEY];
+  if (!saved && chrome.storage.sync?.get) {
+    saved = (await storageGet(chrome.storage.sync, STORAGE_KEY).catch(() => ({})))[STORAGE_KEY];
+  }
   const flat = { ...DEFAULTS, ...saved, blockedLangs: normalizeBlockedLangs(saved?.blockedLangs) };
   const meta = local[SETTINGS_META_KEY];
   const updatedAt = { ...meta?.updatedAt };
@@ -228,17 +231,22 @@ function settingsValues(lww) {
 }
 
 async function saveSettings(patch) {
-  await localTransaction(async () => {
+  const changed = await localTransaction(async () => {
     const current = await readLocalSettings();
     const now = Date.now();
+    let updated = false;
     for (const key of SETTINGS_KEYS) {
-      if (Object.hasOwn(patch, key) && !valuesEqual(current[key].v, patch[key])) {
-        current[key] = { v: patch[key], t: Math.max(now, current[key].t + 1) };
+      if (!Object.hasOwn(patch, key)) continue;
+      const val = key === "blockedLangs" ? normalizeBlockedLangs(patch[key]) : patch[key];
+      if (!valuesEqual(current[key].v, val)) {
+        current[key] = { v: val, t: Math.max(now, current[key].t + 1) };
+        updated = true;
       }
     }
-    await saveLocalEdit(settingsValues(current));
+    if (updated) await saveLocalEdit(settingsValues(current));
+    return updated;
   });
-  await scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN);
+  if (changed) await scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN);
   return { ok: true };
 }
 

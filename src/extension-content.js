@@ -49,7 +49,18 @@ bootRuntime(
   (cb) => {
     try {
       chrome.storage.local.get(STORAGE_KEY, (res) => {
-        if (!chrome.runtime.lastError && res?.[STORAGE_KEY]) cb(res[STORAGE_KEY]);
+        if (chrome.runtime.lastError) return;
+        if (res?.[STORAGE_KEY]) {
+          cb(res[STORAGE_KEY]);
+          return;
+        }
+        if (chrome.storage.sync?.get) {
+          chrome.storage.sync.get(STORAGE_KEY, (legacy) => {
+            cb((!chrome.runtime.lastError && legacy?.[STORAGE_KEY]) || DEFAULTS);
+          });
+        } else {
+          cb(DEFAULTS);
+        }
       });
     } catch {}
   },

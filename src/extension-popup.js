@@ -376,6 +376,14 @@ function hasUnsavedSyncEdits(st = lastSyncState) {
   return inputKey !== (st.key || "") || inputEp !== activeEp;
 }
 
+function hostLabel(endpoint) {
+  try {
+    return new URL(endpoint || DEFAULT_SYNC_ENDPOINT).host;
+  } catch {
+    return "remote server";
+  }
+}
+
 function updateServerLabel(endpoint) {
   const effective = (endpoint || "").trim() || DEFAULT_SYNC_ENDPOINT;
   const isCustom = effective !== DEFAULT_SYNC_ENDPOINT;
@@ -595,7 +603,7 @@ function renderSyncActions(st, state) {
   if (syncDisableBtn) syncDisableBtn.hidden = !st.enabled;
   if (syncWipeBtn) {
     syncWipeBtn.hidden = editsPending || !(hasKey && hasRemote);
-    syncWipeBtn.title = "Delete saved data on " + new URL(st.endpoint || DEFAULT_SYNC_ENDPOINT).host;
+    syncWipeBtn.title = "Delete saved data on " + hostLabel(st.endpoint);
     if (editsPending) {
       clearTimeout(confirmTimers.get(syncWipeBtn));
       delete syncWipeBtn.dataset.armed;
@@ -685,13 +693,18 @@ buildLanguageChips();
 // Host permissions belong to this browser and must never follow synced preferences.
 const allHttps = { origins: ["https://*/*"] };
 function refreshHostAccess() {
-  chrome.permissions?.contains(allHttps, (allowed) => {
-    thirdPartyAccess.checked = !chrome.runtime.lastError && allowed;
+  if (!thirdPartyAccess) return;
+  chrome.permissions?.contains?.(allHttps, (allowed) => {
+    thirdPartyAccess.checked = Boolean(!chrome.runtime.lastError && allowed);
   });
 }
 refreshHostAccess();
-thirdPartyAccess.addEventListener("change", () => {
+thirdPartyAccess?.addEventListener("change", () => {
   const action = thirdPartyAccess.checked ? "request" : "remove";
+  if (!chrome.permissions?.[action]) {
+    thirdPartyAccess.checked = false;
+    return;
+  }
   chrome.permissions[action](allHttps, () => {
     void chrome.runtime.lastError;
     refreshHostAccess();
@@ -930,7 +943,7 @@ syncDisableBtn?.addEventListener("click", async () => {
 syncWipeBtn?.addEventListener("click", async () => {
   if (hasUnsavedSyncEdits()) return;
   const { endpoint, key } = lastSyncState;
-  if (!armConfirm(syncWipeBtn, "Delete from " + new URL(endpoint).host + "?", "Delete remote", 4000)) return;
+  if (!armConfirm(syncWipeBtn, "Delete from " + hostLabel(endpoint) + "?", "Delete remote", 4000)) return;
   setSyncBusy(true);
   const st = await sendBg({ type: "CT_SYNC_WIPE_REMOTE", endpoint, key });
   applySyncResponse(st);

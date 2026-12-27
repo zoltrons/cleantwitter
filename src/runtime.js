@@ -139,6 +139,7 @@ export function applySettings(settings) {
     if (
       prevBlocked.join(",") !== nextBlocked.join(",") ||
       (!privacyEnabled && currentSettings.strictPrivacy) ||
+      currentSettings.hideAds ||
       currentSettings.unshortenTco ||
       currentSettings.quickCopy ||
       currentSettings.dedupeForYou
