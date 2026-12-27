@@ -385,9 +385,14 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
         onChanged: { addListener: (fn: any) => changeListeners.push(fn) },
       },
       alarms: {
-        create: (name: string, opts: any) => alarms.set(name, opts.delayInMinutes),
-        clear: (name: string) => alarms.delete(name),
-        get: (name: string, cb: (a: any) => void) => cb(alarms.has(name) ? { name } : undefined),
+        create: (name: string, opts: any) => {
+          alarms.set(name, Date.now() + Math.round((opts.delayInMinutes || 0) * 60000));
+        },
+        clear: (name: string) => {
+          alarms.delete(name);
+        },
+        get: (name: string, cb: (a: any) => void) =>
+          cb(alarms.has(name) ? { name, scheduledTime: alarms.get(name) } : undefined),
         onAlarm: { addListener() {} },
       },
       permissions: {
@@ -491,6 +496,12 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(st1.lastError).toBeNull();
       expect(st1.lastRev).toBe(1);
       expect(st1.seenCount).toBe(1);
+      expect(st1.syncing).toBe(false);
+      expect(st1.lastOp).toBe("pushed");
+      expect(st1.lastSummary).toBe("Pushed rev 1");
+      expect(st1.nextAutoSyncAt).toBeGreaterThan(Date.now());
+      // Broadcast event type must be ignored by handleSyncMessage
+      expect(await handleSyncMessage({ type: "CT_SYNC_STATE", status: st1 }, popupSender)).toBeUndefined();
 
       // Snapshot rev 1 blob on the server to simulate a later rollback attack
       const [slotKey] = [...rows.keys()];
@@ -510,6 +521,15 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(st3.lastRev).toBe(3);
       expect(st3.dirty).toBe(false);
       expect(st3.seenCount).toBe(3);
+      expect(st3.syncing).toBe(false);
+      expect(st3.lastOp).toBe("pushed");
+
+      // Clean sync with no changes -> HTTP 304 unchanged
+      const stUnchanged: any = await handleSyncMessage({ type: "CT_SYNC_NOW" }, popupSender);
+      expect(stUnchanged.lastRev).toBe(3);
+      expect(stUnchanged.syncing).toBe(false);
+      expect(stUnchanged.lastOp).toBe("unchanged");
+      expect(stUnchanged.lastSummary).toBe("Up to date");
 
       // Adversarial server rolls back DB to rev 1 -> client MUST reject!
       rows.set(slotKey, rev1Row);
@@ -536,10 +556,127 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       const stWiped: any = await handleSyncMessage({ type: "CT_SYNC_WIPE_REMOTE" }, popupSender);
       expect(stWiped.enabled).toBe(false);
       expect(stWiped.lastRev).toBe(0);
+      expect(stWiped.lastOp).toBeNull();
+      expect(stWiped.lastSummary).toBe("");
       expect(rows.size).toBe(0);
     } finally {
       (globalThis as any).chrome = origChrome;
       globalThis.fetch = origFetch;
+    }
+  });
+
+  test("popup HTML & CSS cover every DEFAULTS setting and keep [hidden] intact", async () => {
+    const html = await Bun.file(new URL("../src/extension/popup.html", import.meta.url)).text();
+    const css = await Bun.file(new URL("../src/extension/popup.css", import.meta.url)).text();
+    expect(html).toContain('<meta name="color-scheme" content="light dark" />');
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('id="theme-select"');
+    expect(html).toContain('id="custom-langs"');
+    // No headings inside <summary> (accessibility best practice)
+    expect(html).not.toMatch(/<summary[^>]*>[\s\S]*?<h[1-6]\b/i);
+    // Author flex/inline-flex rules must not unhide plain [hidden] elements
+    expect(css).toContain('[hidden]:not([hidden="until-found"])');
+
+    for (const [key, val] of Object.entries(DEFAULTS)) {
+      if (typeof val === "boolean") {
+        expect(html).toContain(`data-key="${key}"`);
+      }
+    }
+  });
+
+  test("popup UI handles tab switching, live sync state broadcasts, and null background recovery", async () => {
+    const { Window } = await import("happy-dom");
+    const html = await Bun.file(new URL("../src/extension/popup.html", import.meta.url)).text();
+    const popupJs = await Bun.file(new URL("../dist/extension/popup.js", import.meta.url)).text();
+
+    const win = new Window({ url: "chrome-extension://test-ext-id/popup.html" });
+    win.document.write(html.replace('<script src="popup.js"></script>', ""));
+    win.document.close();
+
+    const msgListeners: Array<(msg: any) => void> = [];
+    let nextSyncNowResponse: any = null;
+    const mockStatus = {
+      enabled: true,
+      endpoint: DEFAULT_SYNC_ENDPOINT,
+      isCustomEndpoint: false,
+      key: generateSyncKey(),
+      lastRev: 4,
+      lastSyncAt: Date.now() - 30_000,
+      lastError: null,
+      lastOp: "pushed",
+      lastSummary: "Pushed rev 4",
+      dirty: false,
+      syncing: false,
+      syncPhase: null,
+      nextAutoSyncAt: Date.now() + 900_000,
+      seenCount: 12,
+    };
+
+    const chromeStub = {
+      runtime: {
+        lastError: null,
+        sendMessage(msg: any, cb?: (res: any) => void) {
+          if (msg?.type === "CT_SYNC_GET_STATUS") cb?.(mockStatus);
+          else if (msg?.type === "CT_SYNC_NOW") cb?.(nextSyncNowResponse);
+          else cb?.(null);
+        },
+        onMessage: { addListener: (fn: any) => msgListeners.push(fn) },
+      },
+      storage: {
+        sync: {
+          get: (_k: any, cb: (r: any) => void) => cb({}),
+          set: () => {},
+        },
+        onChanged: { addListener() {} },
+      },
+      tabs: { query: (_q: any, cb: (t: any[]) => void) => cb([]) },
+      declarativeNetRequest: { updateEnabledRulesets() {} },
+    };
+    (win as any).chrome = chromeStub;
+
+    const origWin = globalThis.window;
+    const origDoc = globalThis.document;
+    const origChrome = (globalThis as any).chrome;
+    (globalThis as any).window = win;
+    (globalThis as any).document = win.document;
+    (globalThis as any).chrome = chromeStub;
+
+    try {
+      new Function("window", "document", "chrome", popupJs)(win, win.document, chromeStub);
+      await new Promise((r) => setTimeout(r, 15));
+
+      // Initial hydration shows synced state
+      expect(win.document.getElementById("header-sync-label")?.textContent).toBe("Synced");
+      expect(win.document.getElementById("sync-headline")?.textContent).toBe("Up to date");
+      expect(win.document.getElementById("sync-progress")?.hidden).toBe(true);
+
+      // Keyboard ArrowRight switches tab from General -> Filters
+      const tabGeneral = win.document.getElementById("tab-general")!;
+      tabGeneral.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      expect(win.document.getElementById("tab-filters")?.getAttribute("aria-selected")).toBe("true");
+      expect(win.document.getElementById("panel-filters")?.hidden).toBe(false);
+
+      // Live CT_SYNC_STATE broadcast switches UI to uploading phase
+      for (const fn of msgListeners) {
+        fn({ type: "CT_SYNC_STATE", status: { ...mockStatus, syncing: true, syncPhase: "uploading" } });
+      }
+      expect(win.document.getElementById("sync-headline")?.textContent).toBe("Uploading blob…");
+      expect(win.document.getElementById("flow-relay")?.dataset.stepState).toBe("active");
+      expect(win.document.getElementById("sync-progress")?.hidden).toBe(false);
+
+      // Reset to idle then click Sync now with null background response -> must recover, not freeze!
+      for (const fn of msgListeners) fn({ type: "CT_SYNC_STATE", status: mockStatus });
+      nextSyncNowResponse = null;
+      win.document.getElementById("sync-now-btn")?.click();
+      await new Promise((r) => setTimeout(r, 15));
+      expect(win.document.getElementById("sync-card")?.dataset.state).toBe("err");
+      expect(win.document.getElementById("sync-progress")?.hidden).toBe(true);
+      expect(win.document.getElementById("sync-status")?.textContent).toContain("unavailable");
+    } finally {
+      win.dispatchEvent(new win.Event("pagehide"));
+      (globalThis as any).window = origWin;
+      (globalThis as any).document = origDoc;
+      (globalThis as any).chrome = origChrome;
     }
   });
 });

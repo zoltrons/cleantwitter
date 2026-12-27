@@ -3,261 +3,463 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>CleanTwitter</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <header class="ct-header">
-      <div class="ct-brand">
-        <svg class="ct-bird" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            fill="currentColor"
-            d="M23.643 4.937c-.835.37-1.732.62-2.675.733a4.67 4.67 0 0 0 2.048-2.578 9.3 9.3 0 0 1-2.958 1.13 4.66 4.66 0 0 0-7.938 4.25 13.229 13.229 0 0 1-9.602-4.868c-.4.69-.63 1.49-.63 2.342A4.66 4.66 0 0 0 3.96 9.824a4.647 4.647 0 0 1-2.11-.583v.06a4.66 4.66 0 0 0 3.737 4.568 4.692 4.692 0 0 1-2.104.08 4.661 4.661 0 0 0 4.352 3.234 9.348 9.348 0 0 1-5.786 1.995c-.376 0-.747-.022-1.112-.065a13.175 13.175 0 0 0 7.14 2.093c8.57 0 13.255-7.098 13.255-13.254 0-.2-.005-.402-.014-.602a9.47 9.47 0 0 0 2.323-2.41z"
-          />
-        </svg>
-        <div>
-          <h1>CleanTwitter</h1>
-          <p class="ct-sub">2018–2020 Classic • Privacy Shield</p>
-        </div>
+    <header class="cr-header">
+      <div class="cr-title-group">
+        <img src="icons/icon-48.png" alt="" width="18" height="18" class="cr-app-icon" />
+        <h1>CleanTwitter</h1>
       </div>
-      <button type="button" id="reset-btn" class="ct-reset" title="Restore defaults">
-        Reset
-      </button>
+      <div class="cr-header-actions">
+        <button
+          type="button"
+          id="header-sync-btn"
+          class="cr-status-chip"
+          data-state="off"
+          title="Open Sync"
+        >
+          <span class="cr-dot" aria-hidden="true"></span>
+          <span id="header-sync-label">Sync off</span>
+        </button>
+        <button type="button" id="reset-btn" class="cr-btn cr-btn-text" title="Reset all settings to defaults">
+          Reset
+        </button>
+      </div>
     </header>
 
-    <main class="ct-body">
-      <section class="ct-group">
-        <h2>Theme</h2>
-        <div class="ct-segmented" role="radiogroup" aria-label="Theme">
-          <label class="ct-seg">
-            <input type="radio" name="theme" value="dim" />
-            <span>Dim</span>
-          </label>
-          <label class="ct-seg">
-            <input type="radio" name="theme" value="lights-out" />
-            <span>Lights Out</span>
-          </label>
-          <label class="ct-seg">
-            <input type="radio" name="theme" value="native" />
-            <span>Native</span>
-          </label>
-        </div>
-      </section>
+    <div class="cr-tabs" role="tablist" aria-label="CleanTwitter sections">
+      <button type="button" role="tab" id="tab-general" class="cr-tab" aria-selected="true" tabindex="0">
+        General
+      </button>
+      <button type="button" role="tab" id="tab-filters" class="cr-tab" aria-selected="false" tabindex="-1">
+        Filters
+        <span id="filters-tab-badge" class="cr-tab-badge" hidden>0</span>
+      </button>
+      <button type="button" role="tab" id="tab-sync" class="cr-tab" aria-selected="false" tabindex="-1">
+        Sync
+        <span id="sync-tab-dot" class="cr-dot cr-tab-dot" data-state="off" aria-hidden="true"></span>
+      </button>
+    </div>
 
-      <section class="ct-group">
-        <h2>Privacy &amp; Links</h2>
-        <label class="ct-row">
-          <span>Strict Privacy Shield (Block Telemetry &amp; Trackers)</span>
-          <input type="checkbox" switch data-key="strictPrivacy" />
-        </label>
-        <label class="ct-row">
-          <span>Replace t.co Links with Original URLs</span>
-          <input type="checkbox" switch data-key="unshortenTco" />
-        </label>
-        <label class="ct-row">
-          <span>Quick Clean Copy Link Button (No Tracking)</span>
-          <input type="checkbox" switch data-key="quickCopy" />
-        </label>
-      </section>
+    <main class="cr-main">
+      <!-- GENERAL TAB -->
+      <div id="panel-general" role="tabpanel" aria-labelledby="tab-general" class="cr-panel">
+        <div class="cr-panel-body">
+          <section class="cr-section">
+            <h2 class="cr-section-title">Appearance</h2>
+            <label class="cr-row cr-row-select" for="theme-select">
+              <span class="cr-row-text">
+                <span class="cr-label">Theme</span>
+              </span>
+              <select id="theme-select" class="cr-select">
+                <option value="dim">Dim</option>
+                <option value="lights-out">Lights out</option>
+                <option value="native">X default</option>
+              </select>
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Twitter bird &amp; title</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="classicBird" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Blue accents &amp; round avatars</span>
+                <span class="cr-sublabel">Renames Post to Tweet</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="classicAccents" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">System font</span>
+                <span class="cr-sublabel">Replaces Chirp</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="classicFont" />
+            </label>
+          </section>
 
-      <section class="ct-group">
-        <h2>For You &amp; Timeline</h2>
-        <label class="ct-row">
-          <span>Block Auto-Refresh (Keep Current Feed)</span>
-          <input type="checkbox" switch data-key="blockAutoRefresh" />
-        </label>
-        <label class="ct-row">
-          <span>No Video Autoplay (Play on Click, Saves Data)</span>
-          <input type="checkbox" switch data-key="noAutoplay" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Live Spaces Rings on Avatars (Fewer API Calls)</span>
-          <input type="checkbox" switch data-key="hideSpaces" />
-        </label>
-        <label class="ct-row">
-          <span>Remove NSFW Warnings (Skip Profile Caution, Unblur Media)</span>
-          <input type="checkbox" switch data-key="unblurMedia" />
-        </label>
-        <label class="ct-row">
-          <span>Load Photos as WebP (35-43% Smaller)</span>
-          <input type="checkbox" switch data-key="webpImages" />
-        </label>
-        <label class="ct-row">
-          <span>Prevent "For You" Repeats (Deduplicate Seen)</span>
-          <input type="checkbox" switch data-key="dedupeForYou" />
-        </label>
-        <div class="ct-subrow">
-          <span class="ct-meta" id="seen-count-label">Seen memory active on For You</span>
-          <button type="button" id="clear-seen-btn" class="ct-mini-btn">Clear Seen</button>
-        </div>
-        <label class="ct-row">
-          <span>Hide "For You" Tab (Following Only)</span>
-          <input type="checkbox" switch data-key="hideForYou" />
-        </label>
-      </section>
+          <hr class="cr-divider" />
 
-      <section class="ct-group">
-        <div class="ct-group-head">
-          <h2>Block Languages <span id="lang-count" class="ct-badge" hidden>0</span></h2>
-          <button type="button" id="clear-langs-btn" class="ct-mini-btn" hidden>Clear</button>
-        </div>
-        <div id="lang-chips" class="ct-chips" role="group" aria-label="Blocked languages"></div>
-        <div class="ct-lang-input-row">
-          <input
-            type="text"
-            id="custom-langs"
-            class="ct-input"
-            placeholder="Extra ISO codes (e.g. it, nl, uk, he)"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Additional blocked language codes"
-          />
-        </div>
-      </section>
+          <section class="cr-section">
+            <h2 class="cr-section-title">Privacy</h2>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Block telemetry &amp; trackers</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="strictPrivacy" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Expand t.co links</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="unshortenTco" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Clean copy-link button</span>
+                <span class="cr-sublabel">Strips tracking params</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="quickCopy" />
+            </label>
+          </section>
 
-      <section class="ct-group">
-        <h2>2018–2020 Soul</h2>
-        <label class="ct-row">
-          <span>Twitter Bird Logo &amp; Title</span>
-          <input type="checkbox" switch data-key="classicBird" />
-        </label>
-        <label class="ct-row">
-          <span>Twitter Blue, Tweet Button &amp; Round Avatars</span>
-          <input type="checkbox" switch data-key="classicAccents" />
-        </label>
-        <label class="ct-row">
-          <span>Classic System Font (No Chirp)</span>
-          <input type="checkbox" switch data-key="classicFont" />
-        </label>
-      </section>
+          <hr class="cr-divider" />
 
-      <section class="ct-group">
-        <h2>Clutter &amp; Noise</h2>
-        <label class="ct-row">
-          <span>Remove Grok AI Everywhere</span>
-          <input type="checkbox" switch data-key="hideGrok" />
-        </label>
-        <label class="ct-row">
-          <span>Remove Premium &amp; Creator Studio</span>
-          <input type="checkbox" switch data-key="hidePremium" />
-        </label>
-        <label class="ct-row">
-          <span>Clean Left Nav (Calls, Follow, Articles)</span>
-          <input type="checkbox" switch data-key="cleanNav" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Promoted Ads &amp; Trends</span>
-          <input type="checkbox" switch data-key="hideAds" />
-        </label>
-        <label class="ct-row">
-          <span>Hide View Counts / Analytics</span>
-          <input type="checkbox" switch data-key="hideViews" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Paid Blue Checkmarks</span>
-          <input type="checkbox" switch data-key="hidePaidChecks" />
-        </label>
-        <label class="ct-row">
-          <span>Hide All Verification Badges</span>
-          <input type="checkbox" switch data-key="hideAllChecks" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Bottom Floating Dock</span>
-          <input type="checkbox" switch data-key="hideDock" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Bookmark Icon in Tweet Bar</span>
-          <input type="checkbox" switch data-key="hideBookmarksBtn" />
-        </label>
-      </section>
-
-      <section class="ct-group">
-        <h2>Right Sidebar</h2>
-        <label class="ct-row">
-          <span>Hide AI "Today's News"</span>
-          <input type="checkbox" switch data-key="hideNews" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Trends ("What's happening")</span>
-          <input type="checkbox" switch data-key="hideTrends" />
-        </label>
-        <label class="ct-row">
-          <span>Hide "Who to follow"</span>
-          <input type="checkbox" switch data-key="hideWhoToFollow" />
-        </label>
-        <label class="ct-row">
-          <span>Hide Footer Links</span>
-          <input type="checkbox" switch data-key="hideFooter" />
-        </label>
-        <label class="ct-row">
-          <span>Zen Mode (Hide Entire Sidebar &amp; Center)</span>
-          <input type="checkbox" switch data-key="zenMode" />
-        </label>
-      </section>
-
-      <details class="ct-group ct-sync-group" id="sync-details">
-        <summary class="ct-sync-summary">
-          <h2>Encrypted Sync (E2EE)</h2>
-          <span class="ct-sync-pill" id="sync-pill">Off</span>
-        </summary>
-        <div class="ct-sync-body">
-          <p class="ct-meta ct-sync-status" id="sync-status">
-            Zero-knowledge E2EE sync (fixed 64 KB padded blob, anti-rollback, zero accounts).
-          </p>
-          <label class="ct-field">
-            <span class="ct-field-label">256-bit Sync Key (or paste custom setup link)</span>
-            <div class="ct-key-row">
-              <input
-                type="password"
-                id="sync-key"
-                class="ct-input"
-                placeholder="Click New or paste key from other browser"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <button type="button" id="sync-toggle-key" class="ct-mini-btn" title="Show/hide key">
-                Show
-              </button>
-              <button type="button" id="sync-gen-key" class="ct-mini-btn" title="Generate new 256-bit key">
-                New
+          <section class="cr-section">
+            <h2 class="cr-section-title">Timeline</h2>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Stop auto-refresh</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="blockAutoRefresh" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Disable video autoplay</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="noAutoplay" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide live Spaces rings</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideSpaces" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Load photos as WebP</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="webpImages" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Show sensitive media</span>
+                <span class="cr-sublabel">Skips NSFW warnings</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="unblurMedia" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide For You tab</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideForYou" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide seen posts in For You</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="dedupeForYou" />
+            </label>
+            <div class="cr-subrow" id="seen-subrow">
+              <span class="cr-sublabel" id="seen-count-label">0 seen posts stored</span>
+              <button type="button" id="clear-seen-btn" class="cr-btn cr-btn-tonal cr-btn-xs">
+                Clear
               </button>
             </div>
-          </label>
-          <div class="ct-sync-actions">
-            <button type="button" id="sync-save-btn" class="ct-btn-primary">Enable &amp; Sync</button>
-            <button type="button" id="sync-now-btn" class="ct-mini-btn" hidden>Sync Now</button>
-            <button type="button" id="sync-copy-btn" class="ct-mini-btn" hidden>Copy Key</button>
-            <button type="button" id="sync-disable-btn" class="ct-mini-btn" hidden>Disable</button>
-            <button type="button" id="sync-wipe-btn" class="ct-mini-btn ct-danger-btn" hidden title="Delete encrypted blob from server">
-              Wipe
+          </section>
+        </div>
+      </div>
+
+      <!-- FILTERS TAB -->
+      <div id="panel-filters" role="tabpanel" aria-labelledby="tab-filters" class="cr-panel" hidden="until-found">
+        <div class="cr-panel-body">
+          <section class="cr-section">
+            <h2 class="cr-section-title">Timeline &amp; navigation</h2>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide ads &amp; promoted trends</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideAds" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide Grok</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideGrok" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide Premium &amp; Studio</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hidePremium" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide extra nav items</span>
+                <span class="cr-sublabel">Calls, Follow, Articles</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="cleanNav" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide view counts</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideViews" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide paid checkmarks</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hidePaidChecks" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide all checkmarks</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideAllChecks" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide bottom dock</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideDock" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide bookmark button</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="hideBookmarksBtn" />
+            </label>
+          </section>
+
+          <hr class="cr-divider" />
+
+          <section class="cr-section">
+            <h2 class="cr-section-title">Sidebar</h2>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Hide entire sidebar</span>
+                <span class="cr-sublabel">Centers timeline</span>
+              </span>
+              <input type="checkbox" role="switch" switch data-key="zenMode" />
+            </label>
+            <div id="sidebar-subitems" class="cr-subitems">
+              <label class="cr-row">
+                <span class="cr-row-text">
+                  <span class="cr-label">Hide Today's News</span>
+                </span>
+                <input type="checkbox" role="switch" switch data-key="hideNews" />
+              </label>
+              <label class="cr-row">
+                <span class="cr-row-text">
+                  <span class="cr-label">Hide Trends</span>
+                </span>
+                <input type="checkbox" role="switch" switch data-key="hideTrends" />
+              </label>
+              <label class="cr-row">
+                <span class="cr-row-text">
+                  <span class="cr-label">Hide Who to follow</span>
+                </span>
+                <input type="checkbox" role="switch" switch data-key="hideWhoToFollow" />
+              </label>
+              <label class="cr-row">
+                <span class="cr-row-text">
+                  <span class="cr-label">Hide footer</span>
+                </span>
+                <input type="checkbox" role="switch" switch data-key="hideFooter" />
+              </label>
+            </div>
+          </section>
+
+          <hr class="cr-divider" />
+
+          <section class="cr-section">
+            <div class="cr-section-head">
+              <h2 class="cr-section-title">
+                Blocked languages
+                <span id="lang-count" class="cr-count-pill" hidden>0</span>
+              </h2>
+              <button type="button" id="clear-langs-btn" class="cr-btn cr-btn-text cr-btn-xs" hidden>
+                Clear
+              </button>
+            </div>
+            <div id="lang-chips" class="cr-chips" role="group" aria-label="Blocked languages"></div>
+            <div class="cr-field-pad">
+              <input
+                type="text"
+                id="custom-langs"
+                class="cr-input"
+                placeholder="Add ISO codes (it, nl, uk)"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Additional blocked language codes"
+              />
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- SYNC TAB -->
+      <div id="panel-sync" role="tabpanel" aria-labelledby="tab-sync" class="cr-panel" hidden="until-found">
+        <div class="cr-panel-body cr-sync-panel">
+          <section class="cr-sync-card" id="sync-card" data-state="off">
+            <div class="cr-sync-top">
+              <span class="cr-sync-icon" id="sync-indicator" data-state="off" aria-hidden="true"></span>
+              <div class="cr-sync-heading">
+                <strong id="sync-headline">Sync is off</strong>
+                <output id="sync-status" class="cr-sublabel" aria-live="polite">
+                  Settings and seen posts stay on this device.
+                </output>
+              </div>
+              <button type="button" id="sync-now-btn" class="cr-btn cr-btn-tonal cr-btn-xs" hidden>
+                Sync now
+              </button>
+            </div>
+
+            <progress id="sync-progress" class="cr-progress" aria-label="Sync in progress" hidden></progress>
+
+            <div class="cr-flow" aria-label="Sync pipeline">
+              <button
+                type="button"
+                class="cr-flow-step"
+                id="flow-local"
+                data-step-state="idle"
+                title="Local settings and seen history"
+              >
+                <span class="cr-flow-name">Local</span>
+                <span class="cr-flow-meta" id="flow-local-meta">Local only</span>
+              </button>
+              <span class="cr-flow-sep" aria-hidden="true">›</span>
+              <button
+                type="button"
+                class="cr-flow-step"
+                id="flow-crypto"
+                data-step-state="idle"
+                title="Encrypted locally with AES-256-GCM and padded to 64 KB"
+              >
+                <span class="cr-flow-name">AES-256</span>
+                <span class="cr-flow-meta" id="flow-crypto-meta">64 KB pad</span>
+              </button>
+              <span class="cr-flow-sep" aria-hidden="true">›</span>
+              <button
+                type="button"
+                class="cr-flow-step"
+                id="flow-relay"
+                data-step-state="idle"
+                title="Encrypted relay slot — click to sync now"
+              >
+                <span class="cr-flow-name">Relay</span>
+                <span class="cr-flow-meta" id="flow-relay-meta">Off</span>
+              </button>
+            </div>
+          </section>
+
+          <section class="cr-sync-metrics" aria-label="Synced data">
+            <button type="button" id="sync-settings-row" class="cr-metric-row cr-metric-btn">
+              <span class="cr-metric-label">Settings</span>
+              <span class="cr-metric-val" id="sync-settings-meta">29 keys</span>
             </button>
-          </div>
-          <details class="ct-sync-advanced" id="sync-server-details">
-            <summary class="ct-sync-adv-summary">
-              <span id="sync-server-label">Server: Built-in zero-knowledge relay</span>
+            <div class="cr-metric-row cr-metric-seen">
+              <div class="cr-metric-seen-top">
+                <span class="cr-metric-label">For You seen posts</span>
+                <div class="cr-metric-right">
+                  <span class="cr-metric-val" id="sync-seen-meta">0 / 5,000</span>
+                  <button type="button" id="sync-clear-seen-btn" class="cr-btn cr-btn-text cr-btn-xs" hidden>
+                    Clear
+                  </button>
+                </div>
+              </div>
+              <progress id="sync-seen-bar" class="cr-meter" max="5000" value="0" aria-label="Seen posts capacity"></progress>
+            </div>
+            <div class="cr-metric-row" id="sync-activity-row" hidden>
+              <span class="cr-metric-label">Last sync</span>
+              <span class="cr-metric-val" id="sync-activity-meta">—</span>
+            </div>
+          </section>
+
+          <section class="cr-sync-form">
+            <label class="cr-field" for="sync-key">
+              <span class="cr-field-label">Sync key</span>
+              <div class="cr-input-row">
+                <input
+                  type="password"
+                  id="sync-key"
+                  class="cr-input cr-mono"
+                  placeholder="Paste key or click Generate"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button type="button" id="sync-toggle-key" class="cr-btn cr-btn-outline cr-btn-xs">
+                  Show
+                </button>
+                <button type="button" id="sync-gen-key" class="cr-btn cr-btn-outline cr-btn-xs">
+                  Generate
+                </button>
+              </div>
+            </label>
+            <p id="sync-key-hint" class="cr-field-hint" role="status" hidden></p>
+
+            <div class="cr-action-bar">
+              <button type="button" id="sync-save-btn" class="cr-btn cr-btn-primary">
+                Turn on sync
+              </button>
+              <span class="cr-copy-wrap">
+                <button type="button" id="sync-copy-btn" class="cr-btn cr-btn-outline" hidden>
+                  Copy key
+                </button>
+                <span id="sync-copy-status" class="cr-sr-only" role="status"></span>
+              </span>
+              <button type="button" id="sync-disable-btn" class="cr-btn cr-btn-outline" hidden>
+                Turn off
+              </button>
+              <button
+                type="button"
+                id="sync-wipe-btn"
+                class="cr-btn cr-btn-danger"
+                hidden
+                title="Delete encrypted data from server"
+              >
+                Delete remote
+              </button>
+            </div>
+          </section>
+
+          <hr class="cr-divider" />
+
+          <details class="cr-disclosure" id="sync-server-details">
+            <summary class="cr-disclosure-summary">
+              <span>Relay server</span>
+              <span id="sync-server-label" class="cr-summary-val">Default</span>
             </summary>
-            <div class="ct-sync-adv-body">
-              <div class="ct-key-row">
+            <div class="cr-disclosure-body">
+              <div class="cr-input-row">
                 <input
                   type="url"
                   id="sync-endpoint"
-                  class="ct-input"
-                  placeholder="Default built-in relay"
+                  class="cr-input cr-mono"
+                  placeholder="Default relay"
                   autocomplete="off"
                   spellcheck="false"
-                  aria-label="Custom sync server URL"
+                  aria-label="Custom relay server URL"
                 />
-                <button type="button" id="sync-reset-endpoint" class="ct-mini-btn" title="Use built-in default relay">
+                <button type="button" id="sync-reset-endpoint" class="cr-btn cr-btn-outline cr-btn-xs">
                   Default
                 </button>
               </div>
-              <p class="ct-meta ct-sync-hint">
-                Optional: self-host <code>sync-worker/</code> on your own Cloudflare account and paste its URL here.
+              <p class="cr-sublabel cr-note">
+                Optional: paste a self-hosted <code>sync-worker</code> URL.
               </p>
             </div>
           </details>
+
+          <details class="cr-disclosure" id="sync-how-details">
+            <summary class="cr-disclosure-summary">
+              <span>How sync works</span>
+            </summary>
+            <div class="cr-disclosure-body">
+              <ul class="cr-facts">
+                <li>Syncs all settings and up to 5,000 For You seen posts (48h).</li>
+                <li>Encrypts locally (AES-256-GCM) and pads to 64 KB before upload.</li>
+                <li>No account. Auto-syncs 15s after changes and every ~15 min.</li>
+              </ul>
+            </div>
+          </details>
         </div>
-      </details>
+      </div>
     </main>
 
     <script src="popup.js"></script>

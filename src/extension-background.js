@@ -68,7 +68,11 @@ if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
       return true; // keep channel open for async response
     }
 
-    if (typeof msg.type === "string" && (msg.type.startsWith("CT_SYNC_") || msg.type.startsWith("CT_SEEN_") || msg.type === "CT_CLEAR_SEEN_GLOBAL")) {
+    if (
+      typeof msg.type === "string" &&
+      msg.type !== "CT_SYNC_STATE" &&
+      (msg.type.startsWith("CT_SYNC_") || msg.type.startsWith("CT_SEEN_") || msg.type === "CT_CLEAR_SEEN_GLOBAL")
+    ) {
       handleSyncMessage(msg, sender)
         .then((res) => {
           if (res !== undefined) sendResponse(res);
