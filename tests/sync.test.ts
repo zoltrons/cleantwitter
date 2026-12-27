@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_SYNC_ENDPOINT, DEFAULTS } from "../src/config.js";
+import { DEFAULT_SYNC_ENDPOINT, DEFAULTS, STORAGE_KEY, SEEN_LOCAL_KEY, SYNC_CONFIG_KEY } from "../src/config.js";
 import {
   MAX_SEEN_IDS,
   SEEN_TTL_SEC,
@@ -336,7 +336,7 @@ describe("sync-worker D1 blind blob API", () => {
 });
 
 describe("sync-engine integration (two browsers + adversarial server)", () => {
-  function createMockBrowserEnv(fetchImpl: typeof fetch) {
+  function createMockBrowserEnv() {
     const syncStore = new Map<string, any>();
     const localStore = new Map<string, any>();
     const changeListeners: Array<(changes: any, area: string) => void> = [];
@@ -364,8 +364,10 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       },
     });
 
+    const rules: any[] = [];
+    let installed: () => void;
     const chromeMock = {
-      runtime: { id: "test-ext-id", lastError: null, onStartup: { addListener() {} } },
+      runtime: { id: "test-ext-id", lastError: null, onInstalled: { addListener(fn) { installed = fn; } }, onStartup: { addListener() {} } },
       storage: {
         sync: makeArea(syncStore, "sync"),
         local: makeArea(localStore, "local"),
@@ -385,12 +387,111 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       permissions: {
         contains: (_req: any, cb: (ok: boolean) => void) => cb(true),
       },
-      declarativeNetRequest: { updateEnabledRulesets() {} },
+      declarativeNetRequest: { updateEnabledRulesets(opts) { rules.push(opts); } },
       tabs: { query: (_q: any, cb: (tabs: any[]) => void) => cb([]) },
     };
 
-    return { chromeMock, syncStore, localStore, fetchImpl };
+    return { chromeMock, syncStore, localStore, rules, install: () => installed() };
   }
+
+  test("serialize tab edits, migrate settings locally and restore privacy after updates", async () => {
+    const { chromeMock, localStore, syncStore, rules, install } = createMockBrowserEnv();
+    const old = globalThis.chrome;
+    globalThis.chrome = chromeMock;
+    try {
+      const { handleSyncMessage, initSyncBackground } = await import("../src/sync-engine.js");
+      syncStore.set(STORAGE_KEY, { strictPrivacy: false, theme: "native" });
+      initSyncBackground();
+      await install();
+      expect(rules.at(-1)).toEqual({ disableRulesetIds: ["telemetry_blocker"] });
+      const popup = { id: chromeMock.runtime.id };
+      const tab = { tab: { id: 1 }, url: "https://x.com/home" };
+      const push = (id: string) => handleSyncMessage({
+        type: "CT_SEEN_PUSH", entries: [[id, Math.floor(Date.now() / 1000) - 5]],
+      }, tab);
+      await Promise.all([push("1"), push("2")]);
+      expect(localStore.get(SEEN_LOCAL_KEY).entries.length).toBe(2);
+      await Promise.all([handleSyncMessage({ type: "CT_CLEAR_SEEN_GLOBAL" }, popup), push("3")]);
+      expect(localStore.get(SEEN_LOCAL_KEY).entries).toEqual([]);
+      await handleSyncMessage({ type: "CT_SYNC_SETTINGS", patch: { strictPrivacy: true } }, popup);
+      expect(localStore.get(STORAGE_KEY).theme).toBe("native");
+      expect(syncStore.get(STORAGE_KEY).strictPrivacy).toBe(false);
+      expect(rules.at(-1)).toEqual({ enableRulesetIds: ["telemetry_blocker"] });
+    } finally {
+      globalThis.chrome = old;
+    }
+  });
+
+  test("preserve edits during downloads, failed writes, failed pairing and disable", async () => {
+    const { chromeMock, localStore } = createMockBrowserEnv();
+    const old = globalThis.chrome;
+    const oldFetch = globalThis.fetch;
+    globalThis.chrome = chromeMock;
+    try {
+      const { handleSyncMessage, initSyncBackground } = await import("../src/sync-engine.js");
+      initSyncBackground();
+      const popup = (type: string, data = {}) => handleSyncMessage({ type, ...data }, { id: chromeMock.runtime.id });
+      const key = generateSyncKey();
+      const creds = await deriveSyncCredentials(key);
+      const remote = await encryptSyncState({
+        rev: 1, settings: toLwwSettings({ theme: "native" }, { theme: 10 }),
+        seen: [["101", Math.floor(Date.now() / 1000) - 30]], seenClearedAt: 0,
+      }, creds);
+      let uploaded;
+      globalThis.fetch = async (_, init) => {
+        if (init.method === "GET") {
+          await popup("CT_CLEAR_SEEN_GLOBAL");
+          await popup("CT_SYNC_SETTINGS", { patch: { zenMode: true } });
+          return new Response(remote, { headers: { etag: '"one"' } });
+        }
+        uploaded = await decryptSyncState(init.body, creds);
+        return new Response(null, { headers: { etag: '"two"' } });
+      };
+      const result = await popup("CT_SYNC_SAVE", { enabled: true, key });
+      expect(result.lastRev).toBe(2);
+      expect(uploaded.seen).toEqual([]);
+      expect(uploaded.settings.zenMode.v).toBe(true);
+      expect(localStore.get(STORAGE_KEY).theme).toBe("native");
+      expect(localStore.get(STORAGE_KEY).zenMode).toBe(true);
+
+      let calls = 0;
+      globalThis.fetch = async () => { calls++; throw Error("offline"); };
+      const failed = await popup("CT_SYNC_SAVE", { enabled: true, endpoint: "https://new.example", key: generateSyncKey() });
+      expect(failed.lastError).toBe("offline");
+      expect(localStore.get(SYNC_CONFIG_KEY).key).toBe(key);
+      expect(localStore.get(SYNC_CONFIG_KEY).endpoint).toBe(DEFAULT_SYNC_ENDPOINT);
+      await popup("CT_SYNC_WIPE_REMOTE", { endpoint: "https://new.example", key });
+      expect(calls).toBe(1);
+
+      await popup("CT_SYNC_SETTINGS", { patch: { zenMode: false } });
+      const area = chromeMock.storage.local;
+      const set = area.set;
+      area.set = (values, cb) => {
+        if (values[SYNC_CONFIG_KEY]?.lastRev === 3) {
+          chromeMock.runtime.lastError = { message: "disk full" };
+          cb();
+          chromeMock.runtime.lastError = null;
+        } else set(values, cb);
+      };
+      globalThis.fetch = async (_, init) => new Response(null, { status: init.method === "GET" ? 304 : 200 });
+      const rejected = await popup("CT_SYNC_NOW");
+      expect(rejected.lastError).toBe("disk full");
+      expect(rejected.dirty).toBe(true);
+      expect(rejected.lastRev).toBe(2);
+      globalThis.fetch = async (_, init) => {
+        if (init.method === "PUT") throw Error("upload after disable");
+        await popup("CT_SYNC_SAVE", { enabled: false });
+        return new Response(null, { status: 304 });
+      };
+      const stopped = await popup("CT_SYNC_NOW");
+      expect(stopped.enabled).toBe(false);
+      expect(stopped.lastError).toBeNull();
+      expect(stopped.lastRev).toBe(2);
+    } finally {
+      globalThis.fetch = oldFetch;
+      globalThis.chrome = old;
+    }
+  });
 
   test("handles 412 conflict retry, mid-flight dirty edits, anti-rollback, and unexpected 404", async () => {
     const db = createD1();
@@ -410,7 +511,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
 
     const origChrome = (globalThis as any).chrome;
     const origFetch = globalThis.fetch;
-    const { chromeMock, syncStore, localStore } = createMockBrowserEnv(mockFetch);
+    const { chromeMock, localStore } = createMockBrowserEnv();
     (globalThis as any).chrome = chromeMock;
     globalThis.fetch = mockFetch;
 
@@ -424,7 +525,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       const nowSec = Math.floor(Date.now() / 1000);
 
       // Seed local setting + seen tweet, then enable sync (uses built-in default endpoint)
-      chromeMock.storage.sync.set({ cleantwitter_settings_v1: { ...DEFAULTS, theme: "lights-out" } });
+      await handleSyncMessage({ type: "CT_SYNC_SETTINGS", patch: { theme: "lights-out" } }, popupSender);
       await handleSyncMessage({ type: "CT_SEEN_PUSH", entries: [["5001", nowSec - 10]] }, xSender);
 
       const st1: any = await handleSyncMessage(
@@ -501,7 +602,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       const stRollback: any = await handleSyncMessage({ type: "CT_SYNC_NOW" }, popupSender);
       expect(stRollback.lastError).toMatch(/rollback/i);
       expect(stRollback.lastRev).toBe(5); // local rev untouched
-      expect(syncStore.get("cleantwitter_settings_v1").theme).toBe("lights-out");
+      expect(localStore.get("cleantwitter_settings_v1").theme).toBe("lights-out");
 
       // Adversarial server deletes blob unexpectedly -> client rejects 404 when lastRev > 0!
       db.sql.run("DELETE FROM blobs");
@@ -518,7 +619,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       expect(localStore.get("cleantwitter_seen_local_v1").entries.length).toBe(5);
 
       // Clean wipe removes server blob & disables sync
-      const stWiped: any = await handleSyncMessage({ type: "CT_SYNC_WIPE_REMOTE" }, popupSender);
+      const stWiped: any = await handleSyncMessage({ type: "CT_SYNC_WIPE_REMOTE", key, endpoint: DEFAULT_SYNC_ENDPOINT }, popupSender);
       expect(stWiped.enabled).toBe(false);
       expect(stWiped.lastRev).toBe(0);
       expect(stWiped.lastOp).toBeNull();
@@ -560,6 +661,7 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
 
     const msgListeners: Array<(msg: any) => void> = [];
     let nextSyncNowResponse: any = null;
+    const messages: any[] = [];
     const mockStatus = {
       enabled: true,
       endpoint: DEFAULT_SYNC_ENDPOINT,
@@ -581,14 +683,16 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       runtime: {
         lastError: null,
         sendMessage(msg: any, cb?: (res: any) => void) {
-          if (msg?.type === "CT_SYNC_GET_STATUS") cb?.(mockStatus);
+          messages.push(msg);
+          if (msg.type === "CT_SYNC_SETTINGS") cb?.({ ok: true });
+          else if (msg?.type === "CT_SYNC_GET_STATUS") cb?.(mockStatus);
           else if (msg?.type === "CT_SYNC_NOW") cb?.(nextSyncNowResponse);
           else cb?.(null);
         },
         onMessage: { addListener: (fn: any) => msgListeners.push(fn) },
       },
       storage: {
-        sync: {
+        local: {
           get: (_k: any, cb: (r: any) => void) => cb({}),
           set: () => {},
         },
@@ -620,6 +724,20 @@ describe("sync-engine integration (two browsers + adversarial server)", () => {
       tabGeneral.dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       expect(win.document.getElementById("tab-filters")?.getAttribute("aria-selected")).toBe("true");
       expect(win.document.getElementById("panel-filters")?.hidden).toBe(false);
+
+      const langs = win.document.getElementById("custom-langs")!;
+      langs.value = "it";
+      langs.dispatchEvent(new win.Event("input"));
+      win.document.querySelector('[data-lang="fr"]')!.click();
+      expect(messages.at(-1).patch.blockedLangs.sort()).toEqual(["fr", "it"]);
+      const server = win.document.getElementById("sync-endpoint")!;
+      server.value = "https://new.example";
+      server.dispatchEvent(new win.Event("input"));
+      const wipe = win.document.getElementById("sync-wipe-btn")!;
+      expect(wipe.hidden).toBe(true);
+      wipe.click();
+      wipe.click();
+      expect(messages.some((m) => m.type === "CT_SYNC_WIPE_REMOTE")).toBe(false);
 
       // Live CT_SYNC_STATE broadcast switches UI to uploading phase and disables action buttons
       for (const fn of msgListeners) {

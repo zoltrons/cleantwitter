@@ -49,14 +49,14 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 
 ### Privacy
 
-- **55 network rules** block X telemetry (`jot`, `ces`, `scribe`, `attribution`, `metrics`, `client_error`, `csp_report`, `promoted_content/log`, `branch/init`, …) and ad/analytics hosts (Google, Meta, Bing, Branch, Sentry, …). Core APIs such as GraphQL, DMs, notifications and media are never blocked.
-- **No Referer to third parties.** Other sites cannot see which X page you came from. Embedded players are exempt, because YouTube refuses to play embeds without a Referer.
+- **Network rules** block X telemetry (`jot`, `ces`, `scribe`, `attribution`, `metrics`, `client_error`, `csp_report`, `promoted_content/log`, `branch/init`, …) and ad/analytics hosts.
+- **Referer protection.** Cleaned external links use `noreferrer`. For additional protection on third-party resources loaded by X, enable **Strip third-party Referer headers** and grant access to all HTTPS sites. This permission stays on this browser. Embedded frames, twimg.com and x.ai are exempt.
 - **`t.co` requests** carry no cookies and no Referer.
-- **`Sec-GPC: 1` and `DNT: 1`** are sent on every X request.
+- **`Sec-GPC: 1` and `DNT: 1`** are added to supported page and API requests to X and Twitter.
 - **Tracking parameters** (`utm_*`, `twclid`, `fbclid`, `gclid`, `ref_src`, `s`/`t` on post links, YouTube `si`, …) are stripped from the address bar, from every external link in the timeline, and from links copied with X's own **Copy link**.
 - **External links** open with `noopener noreferrer` and lose their `ping` attribute.
 - **In-page beacons** (`sendBeacon`, `fetch`, `XMLHttpRequest`) to telemetry endpoints are answered locally, so X never retries them.
-- **Encrypted Sync (optional, off by default):** syncs settings and seen posts across browsers using a 256-bit key with AES-256-GCM, HKDF domain separation, fixed 64 KiB padding, and monotonic anti-rollback counters. Uses the built-in zero-knowledge relay or any self-hosted endpoint ([`sync-worker/`](sync-worker/README.md)); host permissions are requested only when enabled.
+- **Encrypted Sync (extension only, off by default)** syncs settings and seen posts using a 256-bit key and AES-256-GCM. Enable it to grant access to the built-in relay or a [self-hosted endpoint](sync-worker/README.md). The extension imports existing browser-synced settings once and saves new preferences locally. Older copies already in browser sync are left intact.
 
 ### Timeline
 

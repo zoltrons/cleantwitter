@@ -46,7 +46,7 @@ function notifySeenClearToBackground(clearedAt) {
 bootRuntime(
   (cb) => {
     try {
-      chrome.storage.sync.get(STORAGE_KEY, (res) => {
+      chrome.storage.local.get(STORAGE_KEY, (res) => {
         if (!chrome.runtime.lastError && res && res[STORAGE_KEY]) {
           cb(res[STORAGE_KEY]);
         }
@@ -56,7 +56,7 @@ bootRuntime(
   (cb) => {
     try {
       chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === "sync" && changes[STORAGE_KEY]?.newValue) {
+        if (area === "local" && changes[STORAGE_KEY]?.newValue) {
           cb({ ...DEFAULTS, ...changes[STORAGE_KEY].newValue });
         }
         if (area === "local" && changes[SEEN_LOCAL_KEY]?.newValue) {

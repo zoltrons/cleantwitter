@@ -58,7 +58,15 @@ const DEFAULT_SYNC_CONFIG = Object.freeze({
 let syncInFlight = null;
 let syncPhase = null;
 let phaseSeq = 0;
-let configWriteQueue = Promise.resolve();
+let localWriteQueue = Promise.resolve();
+let syncGeneration = 0;
+
+// Only local transactions are serialized. A slow relay must never block edits or clears.
+function localTransaction(work) {
+  const job = localWriteQueue.then(work);
+  localWriteQueue = job.catch(() => {});
+  return job;
+}
 
 function getAlarmScheduledTime(name) {
   return new Promise((resolve) => {
@@ -121,25 +129,22 @@ function formatPulledSummary(settingsPulled, seenPulled, rev) {
 }
 
 function storageGet(area, keys) {
-  return new Promise((resolve) => {
-    try {
-      area.get(keys, (res) => {
-        if (chrome.runtime?.lastError) resolve({});
-        else resolve(res || {});
-      });
-    } catch {
-      resolve({});
-    }
+  return new Promise((resolve, reject) => {
+    area.get(keys, (res) => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve(res);
+    });
   });
 }
 
-function storageSet(area, obj) {
-  return new Promise((resolve) => {
-    try {
-      area.set(obj, () => resolve(!chrome.runtime?.lastError));
-    } catch {
-      resolve(false);
-    }
+function storageSet(obj) {
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.set(obj, () => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve();
+    });
   });
 }
 
@@ -174,27 +179,20 @@ async function readSyncConfig() {
   };
 }
 
-function updateSyncConfig(updater) {
-  const job = configWriteQueue.then(async () => {
-    const current = await readSyncConfig();
-    const patch = typeof updater === "function" ? updater(current) : updater;
-    const next = { ...current, ...patch };
-    await storageSet(chrome.storage.local, { [SYNC_CONFIG_KEY]: next });
+function writeSyncConfig(patch) {
+  return localTransaction(async () => {
+    const next = { ...await readSyncConfig(), ...patch };
+    await storageSet({ [SYNC_CONFIG_KEY]: next });
     return next;
   });
-  configWriteQueue = job.catch(() => {});
-  return job;
 }
 
-function writeSyncConfig(patch) {
-  return updateSyncConfig(patch);
-}
-
-function markLocalDirty() {
-  return updateSyncConfig((cur) => ({
-    dirty: true,
-    localChangeSeq: (cur.localChangeSeq || 0) + 1,
-  }));
+async function saveLocalEdit(values) {
+  const cur = await readSyncConfig();
+  await storageSet({
+    ...values,
+    [SYNC_CONFIG_KEY]: { ...cur, dirty: true, localChangeSeq: cur.localChangeSeq + 1 },
+  });
 }
 
 async function readLocalSeen() {
@@ -205,56 +203,49 @@ async function readLocalSeen() {
   return mergeSeenEntries(entries, clearedAt, [], 0);
 }
 
-async function readLocalSettingsWithMeta() {
-  const [syncRes, localRes] = await Promise.all([
-    storageGet(chrome.storage.sync, STORAGE_KEY),
-    storageGet(chrome.storage.local, SETTINGS_META_KEY),
-  ]);
-
-  const flat = {
-    ...DEFAULTS,
-    ...(syncRes[STORAGE_KEY] || {}),
-    blockedLangs: normalizeBlockedLangs(syncRes[STORAGE_KEY]?.blockedLangs),
-  };
-  const meta = localRes[SETTINGS_META_KEY];
-  const updatedAt = { ...(meta?.updatedAt || {}) };
-  const prevSnapshot = meta?.snapshot || null;
-  const nowMs = Date.now();
-  let metaDirty = !meta;
-
+async function readLocalSettings() {
+  const local = await storageGet(chrome.storage.local, [STORAGE_KEY, SETTINGS_META_KEY]);
+  // Import pre-local versions once. Never write new preferences to browser account sync.
+  const saved = local[STORAGE_KEY] ?? (await storageGet(chrome.storage.sync, STORAGE_KEY))[STORAGE_KEY];
+  const flat = { ...DEFAULTS, ...saved, blockedLangs: normalizeBlockedLangs(saved?.blockedLangs) };
+  const meta = local[SETTINGS_META_KEY];
+  const updatedAt = { ...meta?.updatedAt };
   for (const key of SETTINGS_KEYS) {
-    if (prevSnapshot) {
-      if (!valuesEqual(flat[key], prevSnapshot[key])) {
-        updatedAt[key] = nowMs;
-        metaDirty = true;
-      } else if (typeof updatedAt[key] !== "number") {
-        updatedAt[key] = valuesEqual(flat[key], DEFAULTS[key]) ? 0 : nowMs;
-        metaDirty = true;
-      }
-    } else if (typeof updatedAt[key] !== "number") {
-      // First-time init: customized settings win over untouched defaults on another device
-      updatedAt[key] = valuesEqual(flat[key], DEFAULTS[key]) ? 0 : nowMs;
-      metaDirty = true;
-    }
+    if (!valuesEqual(flat[key], meta?.snapshot?.[key] ?? DEFAULTS[key])) updatedAt[key] = Date.now();
   }
-
-  if (metaDirty) {
-    await storageSet(chrome.storage.local, {
-      [SETTINGS_META_KEY]: { updatedAt, snapshot: flat },
-    });
+  if (!local[STORAGE_KEY] || !meta) {
+    await storageSet({ [STORAGE_KEY]: flat, [SETTINGS_META_KEY]: { updatedAt, snapshot: flat } });
   }
-
-  return { flat, updatedAt, lww: toLwwSettings(flat, updatedAt, 0), changed: metaDirty };
+  return toLwwSettings(flat, updatedAt);
 }
 
-function syncPrivacyRuleset(enabled) {
-  try {
-    chrome.declarativeNetRequest?.updateEnabledRulesets?.(
-      enabled
-        ? { enableRulesetIds: [DNR_RULESET_ID] }
-        : { disableRulesetIds: [DNR_RULESET_ID] }
-    );
-  } catch {}
+function settingsValues(lww) {
+  const { settings, timestamps } = fromLwwSettings(lww);
+  return {
+    [STORAGE_KEY]: settings,
+    [SETTINGS_META_KEY]: { updatedAt: timestamps, snapshot: settings },
+  };
+}
+
+async function saveSettings(patch) {
+  await localTransaction(async () => {
+    const current = await readLocalSettings();
+    const now = Date.now();
+    for (const key of SETTINGS_KEYS) {
+      if (Object.hasOwn(patch, key) && !valuesEqual(current[key].v, patch[key])) {
+        current[key] = { v: patch[key], t: Math.max(now, current[key].t + 1) };
+      }
+    }
+    await saveLocalEdit(settingsValues(current));
+  });
+  await scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN);
+  return { ok: true };
+}
+
+async function syncPrivacyRuleset(enabled) {
+  await chrome.declarativeNetRequest.updateEnabledRulesets(
+    enabled ? { enableRulesetIds: [DNR_RULESET_ID] } : { disableRulesetIds: [DNR_RULESET_ID] }
+  );
 }
 
 async function schedulePeriodicAlarm(enabled) {
@@ -290,224 +281,135 @@ async function scheduleDebouncedSync(delayMinutes) {
   } catch {}
 }
 
-async function applyMergedStateLocally(merged) {
-  const { settings, timestamps } = fromLwwSettings(merged.settings);
-  // Write SETTINGS_META_KEY first so chrome.storage.onChanged for STORAGE_KEY sees
-  // prevSnapshot === settings and does not stamp remote changes as new local edits.
-  await storageSet(chrome.storage.local, {
-    [SETTINGS_META_KEY]: { updatedAt: timestamps, snapshot: settings },
-    [SEEN_LOCAL_KEY]: { entries: merged.seen, clearedAt: merged.seenClearedAt },
-  });
-  await storageSet(chrome.storage.sync, { [STORAGE_KEY]: settings });
-  syncPrivacyRuleset(Boolean(settings.strictPrivacy));
+async function readLocalState() {
+  const [settings, history, config] = await Promise.all([
+    readLocalSettings(), readLocalSeen(), readSyncConfig(),
+  ]);
+  return {
+    state: { v: 1, settings, seen: history.entries, seenClearedAt: history.clearedAt },
+    config,
+  };
 }
 
-async function runSyncCycle({ isAuto = false } = {}) {
-  const cfg = await readSyncConfig();
-  if (!cfg.enabled || !cfg.endpoint || !cfg.key) {
-    return buildStatus(cfg, false);
-  }
-
-  let parsed;
-  try {
-    parsed = parseSetupInput(cfg.endpoint, cfg.key);
-  } catch (err) {
-    const updated = await writeSyncConfig({ lastError: err.message || "Invalid sync configuration" });
-    return buildStatus(updated, false);
-  }
-
-  if (!(await hasHostPermission(parsed.origin))) {
-    const updated = await writeSyncConfig({
-      lastError: "Host permission required — click Grant & sync",
-    });
-    return buildStatus(updated, false);
-  }
-
-  let creds;
-  try {
-    creds = await deriveSyncCredentials(parsed.key);
-  } catch (err) {
-    const updated = await writeSyncConfig({ lastError: err.message || "Invalid sync key" });
-    return buildStatus(updated, false);
-  }
-
-  const blobUrl = `${parsed.endpoint}/v1/blob/${creds.slotId}`;
-  const authHeader = `Bearer ${creds.authToken}`;
-  const targetIdentity = `${parsed.endpoint}|${parsed.key}`;
-  let knownEtag = cfg.lastEtag || null;
-  const sameTarget = (cur) => `${cur.endpoint}|${cur.key}` === targetIdentity;
+async function runSyncCycle({ isAuto = false, setup } = {}) {
+  const generation = syncGeneration;
+  const cancelled = () => generation !== syncGeneration;
+  const prev = await localTransaction(readSyncConfig);
+  if (cancelled() || (!setup && !prev.enabled)) return buildStatus(undefined, false);
 
   try {
+    const parsed = parseSetupInput(setup?.endpoint ?? prev.endpoint, setup?.key ?? prev.key);
+    if (!parsed.key) throw new Error("Sync key is required");
+    if (!(await hasHostPermission(parsed.origin))) {
+      throw new Error("Host permission required — click Grant & sync");
+    }
+    const { endpoint, key } = parsed;
+    const reset = setup?.resetRev || endpoint !== prev.endpoint || key !== prev.key;
+    const cfg = reset ? { ...DEFAULT_SYNC_CONFIG, enabled: true, endpoint, key } : prev;
+    const creds = await deriveSyncCredentials(key);
+    const blobUrl = endpoint + "/v1/blob/" + creds.slotId;
+    const auth = { Authorization: "Bearer " + creds.authToken };
+    const common = { credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store" };
+    let knownEtag = cfg.lastEtag;
+
     for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt++) {
-      const freshCfg = await readSyncConfig();
-      setSyncPhase("checking", freshCfg);
-      const changeSeqAtStart = freshCfg.localChangeSeq || 0;
-      const knownRev = freshCfg.lastRev || 0;
-      const [{ lww: localSettings }, localSeen] = await Promise.all([
-        readLocalSettingsWithMeta(),
-        readLocalSeen(),
-      ]);
-      const localState = {
-        v: 1,
-        rev: knownRev,
-        settings: localSettings,
-        seen: localSeen.entries,
-        seenClearedAt: localSeen.clearedAt,
-      };
-
-      const getHeaders = { Authorization: authHeader };
-      if (knownEtag) getHeaders["If-None-Match"] = `"${knownEtag}"`;
-
-      const getRes = await fetch(blobUrl, {
-        method: "GET",
-        headers: getHeaders,
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000),
+      if (cancelled()) return buildStatus(undefined, false);
+      setSyncPhase("checking", cfg);
+      const headers = { ...auth };
+      if (knownEtag) headers["If-None-Match"] = '"' + knownEtag + '"';
+      const res = await fetch(blobUrl, {
+        ...common, method: "GET", headers, signal: AbortSignal.timeout(15000),
       });
 
-      let mergedState = localState;
-      let shouldPush = false;
-      let matchEtag = knownEtag;
-      let remoteRev = knownRev;
-      let didPullLocal = false;
-      let pulledDelta = { settingsPulled: 0, seenPulled: 0 };
+      let remote = null;
+      let etag = knownEtag;
+      if (res.status === 200) {
+        setSyncPhase("merging", cfg);
+        etag = stripEtag(res.headers.get("etag"));
+        remote = await decryptSyncState(new Uint8Array(await res.arrayBuffer()), creds);
+        assertNoRollback(remote.rev, cfg.lastRev);
+      } else if (res.status === 404) {
+        if (cfg.lastRev > 0) throw new Error("Remote data missing — click Reset & push or Delete remote");
+        etag = null;
+      } else if (res.status === 401) {
+        throw new Error("Server rejected sync key (401)");
+      } else if (res.status !== 304 || !knownEtag) {
+        throw new Error("Sync fetch failed (HTTP " + res.status + ")");
+      }
 
-      if (getRes.status === 304) {
-        if (!freshCfg.dirty) {
-          const done = await updateSyncConfig((cur) =>
-            sameTarget(cur)
-              ? {
-                  lastSyncAt: Date.now(),
-                  lastError: null,
-                  lastOp: "unchanged",
-                  lastSummary: "Up to date",
-                  dirty: cur.localChangeSeq === changeSeqAtStart ? false : cur.dirty,
-                }
-              : {}
-          );
-          await schedulePeriodicAlarm(done.enabled);
-          return buildStatus(done, false);
+      // Read after the download so edits made while waiting participate in the merge.
+      if (cancelled()) return buildStatus(undefined, false);
+      const { state, config } = await localTransaction(readLocalState);
+      const { merged, localChanged, remoteChanged } = remote
+        ? mergeSyncStates(state, remote)
+        : { merged: state, localChanged: false, remoteChanged: false };
+      const push = Boolean(setup || config.dirty || remoteChanged || !etag);
+      let rev = remote?.rev ?? cfg.lastRev;
+      if (push) {
+        rev++;
+        setSyncPhase("encrypting", cfg);
+        const wire = await encryptSyncState({ ...merged, rev }, creds);
+        const latest = await localTransaction(readSyncConfig);
+        if (cancelled()) return buildStatus(undefined, false);
+        if (latest.localChangeSeq !== config.localChangeSeq) continue;
+        setSyncPhase("uploading", cfg);
+        const put = await fetch(blobUrl, {
+          ...common, method: "PUT", body: wire, signal: AbortSignal.timeout(15000),
+          headers: {
+            ...auth, "Content-Type": "application/octet-stream",
+            ...(etag ? { "If-Match": '"' + etag + '"' } : { "If-None-Match": "*" }),
+          },
+        });
+        if (put.status === 412) {
+          knownEtag = null;
+          continue;
         }
-        // Remote still matches our last synced snapshot; local is a strict superset
-        shouldPush = true;
-      } else if (getRes.status === 404) {
-        if (knownRev > 0) {
-          throw new Error("Remote data missing — click Reset & push or Delete remote");
+        if (put.status === 401) throw new Error("Server rejected sync key (401)");
+        if (put.status === 403) throw new Error("Server slot limit reached (403)");
+        if (!put.ok) throw new Error("Sync upload failed (HTTP " + put.status + ")");
+        etag = stripEtag(put.headers.get("etag"));
+      }
+
+      const done = await localTransaction(async () => {
+        const cur = await readSyncConfig();
+        if (cancelled()) return cur;
+        const dirty = cur.localChangeSeq !== config.localChangeSeq;
+        let incoming = merged;
+        if (dirty && localChanged) {
+          const latest = await readLocalState();
+          incoming = mergeSyncStates(latest.state, merged).merged;
         }
-        matchEtag = null;
-        remoteRev = 0;
-        shouldPush = true;
-      } else if (getRes.status === 200) {
-        setSyncPhase("merging", freshCfg);
-        matchEtag = stripEtag(getRes.headers.get("etag"));
-        const remoteBuf = new Uint8Array(await getRes.arrayBuffer());
-        const remoteState = await decryptSyncState(remoteBuf, creds);
-        assertNoRollback(remoteState.rev, knownRev);
-        remoteRev = remoteState.rev;
-        const { merged, localChanged, remoteChanged } = mergeSyncStates(localState, remoteState);
-        mergedState = merged;
-        didPullLocal = localChanged;
+        const now = Date.now();
+        const delta = localChanged && countPulledDelta(state, incoming);
+        const next = {
+          ...cur, enabled: true, endpoint, key, lastEtag: etag, lastRev: rev,
+          lastSyncAt: now, lastAutoPushAt: isAuto && push ? now : cfg.lastAutoPushAt,
+          lastError: null, dirty,
+          lastOp: push ? (localChanged ? "merged" : "pushed") : (localChanged ? "pulled" : "unchanged"),
+          lastSummary: push
+            ? (localChanged ? "Merged & pushed rev " : "Pushed rev ") + rev
+            : localChanged ? formatPulledSummary(delta.settingsPulled, delta.seenPulled, rev) : "Up to date",
+        };
+        // Commit credentials, revision and imported data together, only after success.
+        const values = { [SYNC_CONFIG_KEY]: next };
         if (localChanged) {
-          pulledDelta = countPulledDelta(localState, merged);
-          await applyMergedStateLocally(merged);
+          Object.assign(values, settingsValues(incoming.settings));
+          values[SEEN_LOCAL_KEY] = { entries: incoming.seen, clearedAt: incoming.seenClearedAt };
         }
-        shouldPush = remoteChanged || freshCfg.dirty || !matchEtag;
-      } else if (getRes.status === 401) {
-        throw new Error("Server rejected sync key (401)");
-      } else {
-        throw new Error(`Sync fetch failed (HTTP ${getRes.status})`);
-      }
-
-      if (!shouldPush) {
-        const summary = didPullLocal
-          ? formatPulledSummary(pulledDelta.settingsPulled, pulledDelta.seenPulled, remoteRev)
-          : "Up to date";
-        const done = await updateSyncConfig((cur) =>
-          sameTarget(cur)
-            ? {
-                lastEtag: matchEtag,
-                lastRev: Math.max(cur.lastRev || 0, remoteRev),
-                lastSyncAt: Date.now(),
-                lastError: null,
-                lastOp: didPullLocal ? "pulled" : "unchanged",
-                lastSummary: summary,
-                dirty: cur.localChangeSeq === changeSeqAtStart ? false : cur.dirty,
-              }
-            : {}
-        );
-        await schedulePeriodicAlarm(done.enabled);
-        return buildStatus(done, false);
-      }
-
-      const nextRev = Math.max(knownRev, remoteRev) + 1;
-      setSyncPhase("encrypting", freshCfg);
-      const wire = await encryptSyncState({ ...mergedState, rev: nextRev }, creds);
-      setSyncPhase("uploading", freshCfg);
-      const putHeaders = {
-        Authorization: authHeader,
-        "Content-Type": "application/octet-stream",
-      };
-      if (matchEtag) {
-        putHeaders["If-Match"] = `"${matchEtag}"`;
-      } else {
-        putHeaders["If-None-Match"] = "*";
-      }
-
-      const putRes = await fetch(blobUrl, {
-        method: "PUT",
-        headers: putHeaders,
-        body: wire,
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-        cache: "no-store",
-        signal: AbortSignal.timeout(15000),
+        await storageSet(values);
+        return next;
       });
-
-      if (putRes.status === 412) {
-        // Another device pushed first — re-fetch and merge
-        knownEtag = null;
-        continue;
-      }
-      if (putRes.status === 401) {
-        throw new Error("Server rejected sync key (401)");
-      }
-      if (putRes.status === 403) {
-        throw new Error("Server slot limit reached (403)");
-      }
-      if (!putRes.ok) {
-        throw new Error(`Sync upload failed (HTTP ${putRes.status})`);
-      }
-
-      const newEtag = stripEtag(putRes.headers.get("etag"));
-      const now = Date.now();
-      const done = await updateSyncConfig((cur) =>
-        sameTarget(cur)
-          ? {
-              lastEtag: newEtag,
-              lastRev: nextRev,
-              lastSyncAt: now,
-              lastAutoPushAt: isAuto ? now : cur.lastAutoPushAt,
-              lastError: null,
-              lastOp: didPullLocal ? "merged" : "pushed",
-              lastSummary: didPullLocal ? `Merged & pushed rev ${nextRev}` : `Pushed rev ${nextRev}`,
-              dirty: cur.localChangeSeq === changeSeqAtStart ? false : true,
-            }
-          : {}
-      );
-      if (done.enabled && done.dirty) {
-        await scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN);
-      }
+      if (done.dirty) await scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN);
       await schedulePeriodicAlarm(done.enabled);
       return buildStatus(done, false);
     }
-
-    throw new Error("Sync conflict retry limit reached (412)");
+    throw new Error("Sync changed repeatedly — try again");
   } catch (err) {
-    const updated = await updateSyncConfig((cur) =>
-      sameTarget(cur) ? { lastError: err?.message || "Sync failed" } : {}
-    );
+    if (cancelled()) return buildStatus(undefined, false);
+    const lastError = err?.message || "Sync failed";
+    // A failed pairing must leave the working target and its status intact.
+    if (setup) return buildStatus({ ...await readSyncConfig(), lastError }, false);
+    const updated = await writeSyncConfig({ lastError });
     await schedulePeriodicAlarm(updated.enabled);
     return buildStatus(updated, false);
   }
@@ -559,26 +461,24 @@ async function buildStatus(cfgOverride, activeOverride) {
 }
 
 async function pushSeenFromContent(entries) {
-  const current = await readLocalSeen();
-  const merged = mergeSeenEntries(current.entries, current.clearedAt, entries, 0);
-  if (seenSetsEqual(current.entries, merged.entries)) {
-    return { count: current.entries.length };
-  }
-  await storageSet(chrome.storage.local, {
-    [SEEN_LOCAL_KEY]: { entries: merged.entries, clearedAt: merged.clearedAt },
+  const result = await localTransaction(async () => {
+    const current = await readLocalSeen();
+    const merged = mergeSeenEntries(current.entries, current.clearedAt, entries, 0);
+    const changed = !seenSetsEqual(current.entries, merged.entries);
+    if (changed) await saveLocalEdit({ [SEEN_LOCAL_KEY]: merged });
+    return { count: merged.entries.length, changed };
   });
-  await markLocalDirty();
-  await scheduleDebouncedSync(DEBOUNCE_SEEN_MIN);
-  return { count: merged.entries.length };
+  if (result.changed) await scheduleDebouncedSync(DEBOUNCE_SEEN_MIN);
+  return result;
 }
 
 async function clearSeenGlobal(clearedAtSec = Math.floor(Date.now() / 1000)) {
-  const current = await readLocalSeen();
-  const clearedAt = Math.max(current.clearedAt, Math.floor(clearedAtSec));
-  await storageSet(chrome.storage.local, {
-    [SEEN_LOCAL_KEY]: { entries: [], clearedAt },
+  const clearedAt = await localTransaction(async () => {
+    const current = await readLocalSeen();
+    const cutoff = Math.max(current.clearedAt, Math.floor(clearedAtSec));
+    await saveLocalEdit({ [SEEN_LOCAL_KEY]: { entries: [], clearedAt: cutoff } });
+    return cutoff;
   });
-  await markLocalDirty();
   await scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN);
 
   // Also clear any open X tabs immediately
@@ -598,10 +498,13 @@ async function clearSeenGlobal(clearedAtSec = Math.floor(Date.now() / 1000)) {
   return { ok: true, count: 0, clearedAt };
 }
 
-async function wipeRemoteSlot() {
+async function wipeRemoteSlot(msg) {
   const cfg = await readSyncConfig();
   if (!cfg.endpoint || !cfg.key) {
     throw new Error("No sync endpoint/key configured");
+  }
+  if (msg.endpoint !== cfg.endpoint || msg.key !== cfg.key) {
+    throw new Error("Sync setup changed — reopen the popup before deleting");
   }
   const parsed = parseSetupInput(cfg.endpoint, cfg.key);
   if (!(await hasHostPermission(parsed.origin))) {
@@ -662,37 +565,16 @@ export async function handleSyncMessage(msg, sender) {
   if (msg.type === "CT_CLEAR_SEEN_GLOBAL") {
     return clearSeenGlobal();
   }
+  if (msg.type === "CT_SYNC_SETTINGS") return saveSettings(msg.patch);
   if (msg.type === "CT_SYNC_SAVE") {
     if (!msg.enabled) {
+      syncGeneration++;
+      const updated = await writeSyncConfig({ enabled: false, lastError: null });
       await schedulePeriodicAlarm(false);
-      const updated = await writeSyncConfig({
-        enabled: false,
-        lastError: null,
-      });
       return buildStatus(updated, false);
     }
-    try {
-      const parsed = parseSetupInput(msg.endpoint, msg.key);
-      if (!parsed.key) throw new Error("Sync key is required");
-      if (syncInFlight) await syncInFlight.catch(() => {});
-      const prev = await readSyncConfig();
-      const changedTarget = prev.endpoint !== parsed.endpoint || prev.key !== parsed.key;
-      const resetRev = changedTarget || Boolean(msg.resetRev);
-      await writeSyncConfig({
-        enabled: true,
-        endpoint: parsed.endpoint,
-        key: parsed.key,
-        lastEtag: resetRev ? null : prev.lastEtag,
-        lastRev: resetRev ? 0 : prev.lastRev || 0,
-        lastError: null,
-        dirty: true,
-      });
-      await schedulePeriodicAlarm(true);
-      return syncNow({ isAuto: false });
-    } catch (err) {
-      const cur = await readSyncConfig();
-      return buildStatus({ ...cur, lastError: err?.message || "Invalid sync settings" }, false);
-    }
+    if (syncInFlight) await syncInFlight.catch(() => {});
+    return syncNow({ setup: msg });
   }
   if (msg.type === "CT_SYNC_NOW") {
     return syncNow({ isAuto: false });
@@ -700,7 +582,7 @@ export async function handleSyncMessage(msg, sender) {
   if (msg.type === "CT_SYNC_WIPE_REMOTE") {
     try {
       if (syncInFlight) await syncInFlight.catch(() => {});
-      return await wipeRemoteSlot();
+      return await wipeRemoteSlot(msg);
     } catch (err) {
       const updated = await writeSyncConfig({ lastError: err?.message || "Wipe failed" });
       return buildStatus(updated);
@@ -713,18 +595,18 @@ export async function handleSyncMessage(msg, sender) {
 export function initSyncBackground() {
   if (typeof chrome === "undefined") return;
 
-  // Track local settings edits -> stamp per-key LWW timestamps & schedule debounced push
-  try {
-    chrome.storage?.onChanged?.addListener((changes, area) => {
-      if (area !== "sync" || !changes[STORAGE_KEY]?.newValue) return;
-      readLocalSettingsWithMeta()
-        .then(({ changed }) => {
-          if (!changed) return;
-          return markLocalDirty().then(() => scheduleDebouncedSync(DEBOUNCE_SETTINGS_MIN));
-        })
-        .catch(() => {});
-    });
-  } catch {}
+  const restorePrivacy = () => localTransaction(readLocalSettings)
+    .then((settings) => syncPrivacyRuleset(settings.strictPrivacy.v))
+    .catch((error) => console.error("Cannot restore privacy settings", error));
+  chrome.runtime.onInstalled?.addListener(restorePrivacy);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[STORAGE_KEY]?.newValue) return;
+    const { oldValue, newValue } = changes[STORAGE_KEY];
+    if (oldValue?.strictPrivacy !== newValue.strictPrivacy) {
+      syncPrivacyRuleset(newValue.strictPrivacy).catch((error) => console.error("Cannot apply privacy settings", error));
+    }
+  });
+  restorePrivacy();
 
   try {
     chrome.alarms?.onAlarm?.addListener((alarm) => {

@@ -1,7 +1,6 @@
 import {
   DEFAULT_SYNC_ENDPOINT,
   DEFAULTS,
-  DNR_RULESET_ID,
   LANGUAGE_PRESETS,
   SEEN_LOCAL_KEY,
   STORAGE_KEY,
@@ -25,6 +24,7 @@ const filtersTabBadge = document.getElementById("filters-tab-badge");
 
 // General & Filters controls
 const themeSelect = document.getElementById("theme-select");
+const thirdPartyAccess = document.getElementById("third-party-access");
 const sidebarSubitems = document.getElementById("sidebar-subitems");
 const chipsContainer = document.getElementById("lang-chips");
 const customInput = document.getElementById("custom-langs");
@@ -216,7 +216,7 @@ function toggleLanguage(code) {
   settings = { ...settings, blockedLangs: [...blocked] };
   renderLanguages();
   renderSyncSettingsMeta();
-  save();
+  save("blockedLangs");
 }
 
 function renderLanguages() {
@@ -275,19 +275,12 @@ function renderUI() {
   renderSyncSettingsMeta();
 }
 
-function syncPrivacyRuleset(enabled) {
-  try {
-    chrome.declarativeNetRequest?.updateEnabledRulesets?.(
-      enabled
-        ? { enableRulesetIds: [DNR_RULESET_ID] }
-        : { disableRulesetIds: [DNR_RULESET_ID] }
-    );
-  } catch {}
-}
-
-function save() {
-  chrome.storage.sync.set({ [STORAGE_KEY]: settings });
-  syncPrivacyRuleset(Boolean(settings.strictPrivacy));
+async function save(key) {
+  const patch = key ? { [key]: settings[key] } : settings;
+  const res = await sendBg({ type: "CT_SYNC_SETTINGS", patch });
+  const error = document.getElementById("settings-error");
+  error.hidden = Boolean(res?.ok);
+  error.textContent = res?.ok ? "" : res?.error || "Settings could not be saved. Try again.";
 }
 
 function renderSeenCount(count) {
@@ -324,10 +317,12 @@ function refreshSeenCount() {
 
 async function clearSeenEverywhere() {
   const res = await sendBg({ type: "CT_CLEAR_SEEN_GLOBAL" });
-  if (res?.ok) {
-    liveTabSeenCount = 0;
-    renderSeenCount(0);
+  if (!res?.ok) {
+    applySyncResponse(res, "Could not clear history");
+    return;
   }
+  liveTabSeenCount = 0;
+  renderSeenCount(0);
   const st = await sendBg({ type: "CT_SYNC_GET_STATUS" });
   if (st) renderSyncStatus(st);
 }
@@ -375,7 +370,6 @@ function currentInputEndpoint() {
 }
 
 function hasUnsavedSyncEdits(st = lastSyncState) {
-  if (!st.enabled) return true;
   const inputKey = (syncKeyInput?.value || "").trim();
   const inputEp = currentInputEndpoint().replace(/\/+$/, "");
   const activeEp = (st.endpoint || DEFAULT_SYNC_ENDPOINT).replace(/\/+$/, "");
@@ -599,7 +593,15 @@ function renderSyncActions(st, state) {
   const isBusy = state === "syncing";
   if (syncCopyBtn) syncCopyBtn.hidden = !hasKey;
   if (syncDisableBtn) syncDisableBtn.hidden = !st.enabled;
-  if (syncWipeBtn) syncWipeBtn.hidden = !(hasKey && hasRemote);
+  if (syncWipeBtn) {
+    syncWipeBtn.hidden = editsPending || !(hasKey && hasRemote);
+    syncWipeBtn.title = "Delete saved data on " + new URL(st.endpoint || DEFAULT_SYNC_ENDPOINT).host;
+    if (editsPending) {
+      clearTimeout(confirmTimers.get(syncWipeBtn));
+      delete syncWipeBtn.dataset.armed;
+      syncWipeBtn.textContent = "Delete remote";
+    }
+  }
   for (const btn of [syncSaveBtn, syncNowBtn, syncDisableBtn, syncWipeBtn]) {
     if (btn) btn.disabled = isBusy;
   }
@@ -680,7 +682,23 @@ async function triggerSyncNow() {
    -------------------------------------------------------------------------- */
 buildLanguageChips();
 
-chrome.storage.sync.get(STORAGE_KEY, (res) => {
+// Host permissions belong to this browser and must never follow synced preferences.
+const allHttps = { origins: ["https://*/*"] };
+function refreshHostAccess() {
+  chrome.permissions?.contains(allHttps, (allowed) => {
+    thirdPartyAccess.checked = !chrome.runtime.lastError && allowed;
+  });
+}
+refreshHostAccess();
+thirdPartyAccess.addEventListener("change", () => {
+  const action = thirdPartyAccess.checked ? "request" : "remove";
+  chrome.permissions[action](allHttps, () => {
+    void chrome.runtime.lastError;
+    refreshHostAccess();
+  });
+});
+
+chrome.storage.local.get(STORAGE_KEY, (res) => {
   if (!chrome.runtime.lastError && res && res[STORAGE_KEY]) {
     settings = {
       ...DEFAULTS,
@@ -695,7 +713,7 @@ chrome.storage.sync.get(STORAGE_KEY, (res) => {
 themeSelect?.addEventListener("change", () => {
   settings = { ...settings, theme: themeSelect.value };
   renderSyncSettingsMeta();
-  save();
+  save("theme");
 });
 
 for (const input of document.querySelectorAll('input[type="checkbox"][data-key]')) {
@@ -706,26 +724,16 @@ for (const input of document.querySelectorAll('input[type="checkbox"][data-key]'
       sidebarSubitems.dataset.muted = input.checked ? "1" : "0";
     }
     renderSyncSettingsMeta();
-    save();
+    save(key);
   });
 }
 
-let customTimer = null;
 customInput?.addEventListener("input", () => {
-  clearTimeout(customTimer);
-  customTimer = setTimeout(() => {
-    const presetSelected = normalizeBlockedLangs(settings.blockedLangs).filter((c) =>
-      PRESET_CODES.has(c)
-    );
-    const customSelected = normalizeBlockedLangs(customInput.value);
-    settings = {
-      ...settings,
-      blockedLangs: normalizeBlockedLangs([...presetSelected, ...customSelected]),
-    };
-    renderLanguages();
-    renderSyncSettingsMeta();
-    save();
-  }, 220);
+  const preset = settings.blockedLangs.filter((code) => PRESET_CODES.has(code));
+  settings.blockedLangs = normalizeBlockedLangs([...preset, ...normalizeBlockedLangs(customInput.value)]);
+  renderLanguages();
+  renderSyncSettingsMeta();
+  save("blockedLangs");
 });
 
 clearLangsBtn?.addEventListener("click", () => {
@@ -733,7 +741,7 @@ clearLangsBtn?.addEventListener("click", () => {
   if (customInput) customInput.value = "";
   renderLanguages();
   renderSyncSettingsMeta();
-  save();
+  save("blockedLangs");
 });
 
 clearSeenBtn?.addEventListener("click", clearSeenEverywhere);
@@ -920,9 +928,11 @@ syncDisableBtn?.addEventListener("click", async () => {
 });
 
 syncWipeBtn?.addEventListener("click", async () => {
-  if (!armConfirm(syncWipeBtn, "Confirm delete", "Delete remote", 4000)) return;
+  if (hasUnsavedSyncEdits()) return;
+  const { endpoint, key } = lastSyncState;
+  if (!armConfirm(syncWipeBtn, "Delete from " + new URL(endpoint).host + "?", "Delete remote", 4000)) return;
   setSyncBusy(true);
-  const st = await sendBg({ type: "CT_SYNC_WIPE_REMOTE" });
+  const st = await sendBg({ type: "CT_SYNC_WIPE_REMOTE", endpoint, key });
   applySyncResponse(st);
 });
 
@@ -931,7 +941,7 @@ syncWipeBtn?.addEventListener("click", async () => {
    -------------------------------------------------------------------------- */
 try {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "sync" && changes[STORAGE_KEY]?.newValue) {
+    if (area === "local" && changes[STORAGE_KEY]?.newValue) {
       settings = {
         ...DEFAULTS,
         ...changes[STORAGE_KEY].newValue,

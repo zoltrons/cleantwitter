@@ -43,6 +43,7 @@
       </button>
     </div>
 
+    <output id="settings-error" role="alert" hidden></output>
     <main class="cr-main">
       <!-- GENERAL TAB -->
       <div id="panel-general" role="tabpanel" aria-labelledby="tab-general" class="cr-panel">
@@ -90,6 +91,13 @@
                 <span class="cr-label">Block telemetry &amp; trackers</span>
               </span>
               <input type="checkbox" role="switch" switch data-key="strictPrivacy" />
+            </label>
+            <label class="cr-row">
+              <span class="cr-row-text">
+                <span class="cr-label">Strip third-party Referer headers</span>
+                <span class="cr-sublabel">Requires access to all HTTPS sites on this browser. Only active with tracker blocking.</span>
+              </span>
+              <input type="checkbox" role="switch" switch id="third-party-access" />
             </label>
             <label class="cr-row">
               <span class="cr-row-text">
