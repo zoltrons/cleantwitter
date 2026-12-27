@@ -1,3 +1,3 @@
 import { installPageHooks } from "./page-hook.js";
 
-installPageHooks(window);
+installPageHooks(window, { privateHistory: true });

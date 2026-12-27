@@ -1,9 +1,8 @@
-import { DEFAULTS, SEEN_LOCAL_KEY, STORAGE_KEY } from "./config.js";
+import { DEFAULTS, SEEN_LOCAL_KEY, SEEN_STORAGE_KEY, STORAGE_KEY, mergeSeenEntries } from "./config.js";
 import {
   bootRuntime,
   clearSeenForYou,
   getSeenCount,
-  getSeenEntries,
   mergeExternalSeen,
 } from "./runtime.js";
 
@@ -27,12 +26,15 @@ function resolveTcoViaBackground(url, strictPrivacy) {
 }
 
 function pushSeenToBackground(entries) {
-  if (!Array.isArray(entries) || entries.length === 0) return;
-  try {
-    chrome.runtime.sendMessage({ type: "CT_SEEN_PUSH", entries }, () => {
-      void chrome.runtime?.lastError;
-    });
-  } catch {}
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ type: "CT_SEEN_PUSH", entries }, (res) => {
+        resolve(!chrome.runtime.lastError && typeof res?.count === "number");
+      });
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 function notifySeenClearToBackground(clearedAt) {
@@ -47,9 +49,7 @@ bootRuntime(
   (cb) => {
     try {
       chrome.storage.local.get(STORAGE_KEY, (res) => {
-        if (!chrome.runtime.lastError && res && res[STORAGE_KEY]) {
-          cb(res[STORAGE_KEY]);
-        }
+        if (!chrome.runtime.lastError && res?.[STORAGE_KEY]) cb(res[STORAGE_KEY]);
       });
     } catch {}
   },
@@ -75,20 +75,19 @@ bootRuntime(
   }
 );
 
-// Hydrate seen store from extension local storage (includes remote-synced seen tweets)
-// and seed background storage with any pre-existing localStorage entries.
+// Retire the old website cache only after the extension has accepted its reads.
 try {
-  chrome.runtime.sendMessage({ type: "CT_SEEN_GET_LOCAL" }, (remote) => {
-    if (chrome.runtime.lastError) return;
-    const localBefore = getSeenEntries();
-    if (remote && (Array.isArray(remote.entries) || typeof remote.clearedAt === "number")) {
-      mergeExternalSeen(remote.entries || [], remote.clearedAt || 0, {
-        applyToPreviouslySeen: true,
-      });
-    }
-    if (localBefore.length > 0) {
-      pushSeenToBackground(localBefore);
-    }
+  chrome.runtime.sendMessage({ type: "CT_SEEN_GET_LOCAL" }, async (remote) => {
+    if (chrome.runtime.lastError || !Array.isArray(remote?.entries)) return;
+    mergeExternalSeen(remote.entries, remote.clearedAt, { applyToPreviouslySeen: true });
+    try {
+      const old = localStorage.getItem(SEEN_STORAGE_KEY);
+      if (!old) return;
+      const { entries } = mergeSeenEntries(JSON.parse(old), remote.clearedAt);
+      if (!entries.length || await pushSeenToBackground(entries)) {
+        localStorage.removeItem(SEEN_STORAGE_KEY);
+      }
+    } catch {}
   });
 } catch {}
 

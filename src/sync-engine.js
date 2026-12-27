@@ -553,7 +553,7 @@ export async function handleSyncMessage(msg, sender) {
   }
   if (msg.type === "CT_SEEN_GET_LOCAL") {
     if (!isXContent) return null;
-    return readLocalSeen();
+    return localTransaction(readLocalSeen);
   }
 
   // Extension popup / privileged messages only

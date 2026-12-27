@@ -227,14 +227,14 @@ function canReportSeen(url) {
   return getHomeTimelineOp(url) === "HomeTimeline" && isForYouDedupeEnabled();
 }
 
-function addSeenToQuery(url) {
+function addSeenToQuery(url, priorSeen) {
   const vars = parseGraphqlVariables(url);
   if (!vars || typeof vars !== "object" || Array.isArray(vars)) return url;
   const u = new URL(url, globalThis.document?.baseURI || "https://x.com");
   // Allow for 20 digits plus encoded quotes and comma, keeping the request below 8 KiB.
   const limit = Math.min(300, Math.floor((8000 - u.href.length) / 29));
   if (limit < 1) return url;
-  const ids = [...loadPriorSeenSnapshot()];
+  const ids = [...priorSeen()];
   if (!ids.length) return url;
   mergeSeenIds(vars, ids, limit);
   u.searchParams.set("variables", JSON.stringify(vars));
@@ -663,10 +663,12 @@ function makeNoOpHomeTimelineBody(opName) {
 }
 
 /** Install all MAIN-world hooks once per window. */
-export function installPageHooks(win = window) {
+export function installPageHooks(win = window, { privateHistory = false } = {}) {
   if (!win || win.__ctPageHooksInstalled) return;
   win.__ctPageHooksInstalled = true;
 
+  let recentIds = new Set();
+  const priorSeen = privateHistory ? () => recentIds : loadPriorSeenSnapshot;
   const deliveredInSession = new Set();
   const loadedTimelines = new Set();
   const sentTcoKeys = new Set();
@@ -707,8 +709,12 @@ export function installPageHooks(win = window) {
   // Listen for clear-seen command from isolated runtime / popup
   try {
     win.addEventListener?.("message", (event) => {
-      if (event.source !== win) return;
+      if (event.source !== win || event.origin !== win.location.origin) return;
+      if (privateHistory && event.data?.__ct === "seen" && Array.isArray(event.data.ids)) {
+        recentIds = new Set(event.data.ids.slice(-300).filter((id) => typeof id === "string" && /^\d{1,20}$/.test(id)));
+      }
       if (event.data?.__ct === "clear_seen") {
+        recentIds.clear();
         deliveredInSession.clear();
       }
     });
@@ -776,7 +782,7 @@ export function installPageHooks(win = window) {
         hideAds: isAdsHidden(),
         dedupeForYou,
         blockedLangs: getBlockedLangSet(),
-        priorSeen: dedupeForYou ? loadPriorSeenSnapshot() : undefined,
+        priorSeen: dedupeForYou ? priorSeen() : undefined,
         deliveredInSession,
       };
       const needsFilter = opts.hideAds || dedupeForYou || opts.blockedLangs.size > 0;
@@ -920,9 +926,9 @@ export function installPageHooks(win = window) {
 
         if (canReportSeen(url)) {
           if (typeof init?.body === "string") {
-            init = { ...init, body: addSeenTweetIds(init.body, [...loadPriorSeenSnapshot()]) };
+            init = { ...init, body: addSeenTweetIds(init.body, [...priorSeen()]) };
           } else if ((init?.method || input?.method || "GET").toUpperCase() === "GET") {
-            const next = addSeenToQuery(url);
+            const next = addSeenToQuery(url, priorSeen);
             if (next !== url) input = input?.url ? new win.Request(next, input) : next;
           }
         }
@@ -984,7 +990,7 @@ export function installPageHooks(win = window) {
         this.__ctMockBody = "{}";
         if (this.__ctBlocked) return;
         const next = method.toUpperCase() === "GET" && canReportSeen(this.__ctUrl)
-          ? addSeenToQuery(this.__ctUrl) : this.__ctUrl;
+          ? addSeenToQuery(this.__ctUrl, priorSeen) : this.__ctUrl;
         const local = sameOriginApi && sameOriginApiUrl(next);
         if (local || next !== this.__ctUrl) {
           const args = [...arguments];
@@ -1068,7 +1074,7 @@ export function installPageHooks(win = window) {
           } catch {}
         }
         if (typeof body === "string" && canReportSeen(this.__ctUrl)) {
-          return origSend.call(this, addSeenTweetIds(body, [...loadPriorSeenSnapshot()]));
+          return origSend.call(this, addSeenTweetIds(body, [...priorSeen()]));
         }
         return origSend.apply(this, arguments);
       };

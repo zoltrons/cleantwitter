@@ -93,6 +93,9 @@ let seenDirty = false;
 let seenFlushTimer = null;
 let wasForYouActive = false;
 let seenSyncHooks = null;
+let settingsLoaded = false;
+let seenExpiryTimer = null;
+const pendingReads = new Map();
 
 function boundedMapSet(map, key, value, max = MAX_META_CACHE) {
   if (map.size >= max && !map.has(key)) {
@@ -111,6 +114,7 @@ export function applySettings(settings) {
   const nextBlocked = normalizeBlockedLangs(settings?.blockedLangs ?? currentSettings.blockedLangs);
   currentSettings = { ...DEFAULTS, ...settings, blockedLangs: nextBlocked };
 
+  publishRecentIds();
   const root = document.documentElement;
   if (!root) return;
 
@@ -775,8 +779,20 @@ function storedReads() {
   }
 }
 
+function publishRecentIds() {
+  if (!seenSyncHooks || !settingsLoaded) return;
+  clearTimeout(seenExpiryTimer);
+  const recent = currentSettings.dedupeForYou && !currentSettings.hideForYou
+    ? [...seenStore].slice(-300).filter(([, ts]) => ts > Math.floor(Date.now() / 1000) - SEEN_TTL_SEC) : [];
+  window.postMessage({ __ct: "seen", ids: recent.map(([id]) => id) }, location.origin);
+  if (recent.length) {
+    const expires = (recent[0][1] + SEEN_TTL_SEC) * 1000;
+    seenExpiryTimer = setTimeout(publishRecentIds, Math.max(1, expires - Date.now()));
+  }
+}
+
 export function loadSeenStore() {
-  seenStore = new Map(mergeSeenEntries(storedReads()).entries);
+  seenStore = seenSyncHooks ? new Map() : new Map(mergeSeenEntries(storedReads()).entries);
   readPositions.clear();
 }
 
@@ -784,15 +800,26 @@ export function flushSeenStore() {
   if (!seenDirty) return;
   clearTimeout(seenFlushTimer);
   seenFlushTimer = null;
+  if (seenSyncHooks) {
+    seenDirty = false;
+    const batch = [...pendingReads];
+    publishRecentIds();
+    if (batch.length) {
+      seenSyncHooks.onFlush(batch).then((saved) => {
+        for (const [id, ts] of batch) {
+          if (saved && pendingReads.get(id) === ts) pendingReads.delete(id);
+        }
+        if (!saved && pendingReads.size) scheduleSeenFlush();
+      });
+    }
+    return;
+  }
   // Other x.com tabs write here too, so keep their reads on every flush.
   const { entries } = mergeSeenEntries([...seenStore], 0, storedReads());
   seenStore = new Map(entries);
   try {
     localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(entries));
     seenDirty = false;
-  } catch {}
-  try {
-    seenSyncHooks?.onFlush?.(entries);
   } catch {}
 }
 
@@ -819,12 +846,18 @@ export function mergeExternalSeen(entries, clearedAt = 0, { applyToPreviouslySee
     if (!next.has(id)) readPositions.delete(id);
   }
   seenStore = next;
+  for (const [id, ts] of pendingReads) {
+    if (!next.has(id) || ts <= clearedAt) pendingReads.delete(id);
+  }
   if (!merged.length && clearedAt > 0) {
     clearSeenForYou({ notifySync: false });
   } else {
-    try {
-      localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(merged));
-    } catch {}
+    if (seenSyncHooks) publishRecentIds();
+    else {
+      try {
+        localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(merged));
+      } catch {}
+    }
     if (document.body) evaluateForYouDedupe();
   }
   return merged;
@@ -841,6 +874,7 @@ export function markTweetSeen(tweetId, index) {
   const nowSec = Math.floor(Date.now() / 1000);
   seenStore.delete(tweetId);
   seenStore.set(tweetId, nowSec);
+  if (seenSyncHooks) boundedMapSet(pendingReads, tweetId, nowSec, MAX_SEEN_IDS);
   boundedMapSet(readPositions, tweetId, index, MAX_SEEN_IDS);
   if (seenStore.size > MAX_SEEN_IDS) {
     const oldest = seenStore.keys().next().value;
@@ -855,6 +889,8 @@ export function getSeenCount() {
 
 function resetSeenState() {
   seenStore.clear();
+  pendingReads.clear();
+  clearTimeout(seenExpiryTimer);
   readPositions.clear();
   stopSeenObserver();
   seenDirty = false;
@@ -1441,7 +1477,8 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn, s
   if (typeof resolveTcoFn === "function") {
     asyncTcoResolver = resolveTcoFn;
   }
-  seenSyncHooks = seenHooks && typeof seenHooks === "object" ? seenHooks : null;
+  seenSyncHooks = seenHooks || null;
+  settingsLoaded = false;
   loadSeenStore();
   attachMessageBridge();
 
@@ -1456,39 +1493,16 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn, s
     applySettings(DEFAULTS);
   }
 
-  if (typeof loadAsyncSettings === "function") {
-    loadAsyncSettings((saved) => {
-      if (saved && typeof saved === "object") {
-        applySettings(saved);
-        try {
-          localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify({
-              ...DEFAULTS,
-              ...saved,
-              blockedLangs: normalizeBlockedLangs(saved.blockedLangs),
-            })
-          );
-        } catch {}
-      }
-    });
+  function acceptSettings(saved) {
+    if (!saved || typeof saved !== "object") return;
+    settingsLoaded = true;
+    applySettings(saved);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(currentSettings));
+    } catch {}
   }
-
-  if (typeof subscribeChanges === "function") {
-    subscribeChanges((updated) => {
-      applySettings(updated);
-      try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            ...DEFAULTS,
-            ...updated,
-            blockedLangs: normalizeBlockedLangs(updated.blockedLangs),
-          })
-        );
-      } catch {}
-    });
-  }
+  loadAsyncSettings?.(acceptSettings);
+  subscribeChanges?.(acceptSettings);
 
   function cleanAddressBar() {
     if (!currentSettings.strictPrivacy) return;
@@ -1539,7 +1553,7 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn, s
   window.addEventListener("pagehide", flushSeenStore);
   // "Clear seen" in another tab: drop this tab's copy too, or its next flush would restore it
   window.addEventListener("storage", (e) => {
-    if (e.key === SEEN_STORAGE_KEY && e.newValue === null) {
+    if (!seenSyncHooks && e.key === SEEN_STORAGE_KEY && e.newValue === null) {
       resetSeenState();
     }
   });
