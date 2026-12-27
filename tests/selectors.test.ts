@@ -217,6 +217,7 @@ describe("Strict Privacy Shield & Tracking URL Scrubbing", () => {
       if (rule.action.type === "block") {
         const filter = String(rule.condition.urlFilter || "").toLowerCase();
         for (const safe of forbiddenToBlock) {
+          if (safe === "graphql" && filter.endsWith("/1.1/graphql/ces/")) continue;
           expect(filter.includes(safe)).toBe(false);
         }
       }

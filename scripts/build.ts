@@ -120,14 +120,23 @@ const ublockList = `! Title: CleanTwitter
 ||twitter.com/i/api/1.1/jot/$xhr,ping,other,domain=x.com|twitter.com
 ||api.twitter.com/1.1/jot/$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/2/jot/$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/2/jot/$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/ces/$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/ces/$xhr,ping,other,domain=x.com|twitter.com
+||x.com/i/api/1.1/graphql/ces/$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/graphql/ces/$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/promoted_content/log.json$xhr,ping,other,domain=x.com|twitter.com
 ||api.x.com/1.1/promoted_content/log.json$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/branch/init.json$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/branch/init.json$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/onboarding/attribution$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/onboarding/attribution$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/telemetry/$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/telemetry/$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/metrics/$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/metrics/$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/client_error/$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/client_error/$xhr,ping,other,domain=x.com|twitter.com
 ||analytics.twitter.com^$domain=x.com|twitter.com
 ||analytics.x.com^$domain=x.com|twitter.com
 ||static.ads-twitter.com^$domain=x.com|twitter.com
@@ -150,7 +159,10 @@ const ublockList = `! Title: CleanTwitter
 ||x.com/i/api/1.1/attribution/$xhr,ping,other,domain=x.com|twitter.com
 ||api.x.com/1.1/attribution/$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/api/1.1/scribe$xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/scribe$xhr,ping,other,domain=x.com|twitter.com
 ||x.com/i/csp_report$csp_report,xhr,ping,domain=x.com|twitter.com
+||x.com/i/api/1.1/csp_report$csp_report,xhr,ping,other,domain=x.com|twitter.com
+||api.x.com/1.1/csp_report$csp_report,xhr,ping,other,domain=x.com|twitter.com
 ||ads.x.com^$domain=x.com|twitter.com
 ||ads.twitter.com^$domain=x.com|twitter.com
 
@@ -166,8 +178,10 @@ const ublockList = `! Title: CleanTwitter
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/grok"]
 x.com,twitter.com##[data-slot="xds-dock-window"]:has([data-icon="icon-logo-grok"])
 x.com,twitter.com##article span:has(> button [data-icon="icon-logo-grok"])
+x.com,twitter.com##article span:has(> svg[data-icon="icon-logo-grok"])
 x.com,twitter.com##article button:has([data-icon="icon-logo-grok"])
 x.com,twitter.com##[data-truncated-item]:has([data-icon="icon-logo-grok"])
+x.com,twitter.com##aside > div > div > :has(a[href*="chat%2Fbots"], a[href*="/i/grok"])
 
 ! ============================================================================
 ! 3. PREMIUM, CREATOR STUDIO & LEFT NAV BLOAT
@@ -176,6 +190,8 @@ x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/premium_sign_up"]
 x.com,twitter.com##nav[aria-label="Primary"] a[data-testid="premium-signup-tab"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/jf/creators/studio"]
 x.com,twitter.com##aside section:has(a[href*="/i/premium_sign_up"])
+x.com,twitter.com##aside > div > div > :has(a[href*="/i/premium_sign_up"])
+x.com,twitter.com##main [class*="callout"]:has(a[href*="/i/premium_sign_up"])
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/calls"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/i/connect_people"]
 x.com,twitter.com##nav[aria-label="Primary"] a[href*="/compose/articles"]
@@ -202,6 +218,7 @@ x.com,twitter.com##aside li:has(a[href*="promoted_trend_click"])
 ! x.com,twitter.com##button[role="tab"][data-pinned-timeline="for-you"]
 x.com,twitter.com##article div:has(> a[href$="/analytics"])
 x.com,twitter.com##span[role="button"]:has(use[href="#icon-verified-premium-color"])
+x.com,twitter.com##svg:has(> use[href="#icon-verified-premium-color"])
 x.com,twitter.com##[data-slot="xds-dock"]
 
 ! Optional: Language blocking examples (uncomment any ISO-639-1 code to block)
@@ -216,6 +233,8 @@ x.com,twitter.com##[data-slot="xds-dock"]
 x.com,twitter.com##aside section:has(a[href*="/i/trending/"])
 x.com,twitter.com##aside section:has(a[href*="vertical=trends"])
 x.com,twitter.com##aside section:has(a[href*="/i/connect_people"])
+x.com,twitter.com##li[data-index] > div:has(a[href*="/i/connect_people"]):style(height: 1px !important; min-height: 0 !important; max-height: 1px !important; padding: 0 !important; margin: 0 !important; border: 0 !important; overflow: hidden !important; opacity: 0 !important; pointer-events: none !important; visibility: hidden !important;)
+x.com,twitter.com##li[data-index] > div:has(a[href*="/i/connect_people"]) > *
 x.com,twitter.com##aside nav:has(a[href*="/tos"])
 
 ! ============================================================================

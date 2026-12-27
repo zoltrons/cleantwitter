@@ -181,24 +181,60 @@ function applyFavicon(href) {
   }
 }
 
+function rewriteTitleText(t) {
+  if (!t) return t;
+  let next = t;
+  if (next === "X") {
+    next = "Twitter";
+  } else if (next.endsWith(" / X")) {
+    next = next.slice(0, -4) + " / Twitter";
+  }
+  if (next.includes(' on X: "')) {
+    next = next.replace(' on X: "', ' on Twitter: "');
+  }
+  return next;
+}
+
 function fixTitle() {
   if (!currentSettings.classicBird) return;
-  const t = document.title;
-  if (!t) return;
-  if (t === "X") {
-    document.title = "Twitter";
-  } else if (t.endsWith(" / X")) {
-    document.title = t.slice(0, -4) + " / Twitter";
+  const fixedDoc = rewriteTitleText(document.title);
+  if (fixedDoc && fixedDoc !== document.title) {
+    document.title = fixedDoc;
+  }
+  // React 19 may hoist multiple <title> tags into <head>; keep every one consistent
+  const titles = document.head?.querySelectorAll?.("title");
+  if (!titles) return;
+  for (let i = 0; i < titles.length; i++) {
+    const fixed = rewriteTitleText(titles[i].textContent);
+    if (fixed && fixed !== titles[i].textContent) {
+      titles[i].textContent = fixed;
+    }
   }
 }
 
 function attachTitleObserver() {
   if (titleObserver) return;
-  const titleEl = document.querySelector("title");
-  if (!titleEl) return;
-  titleObserver = new MutationObserver(() => fixTitle());
-  // X updates the title by editing its text node in place, which childList alone misses
-  titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
+  const target = document.head || document.querySelector("title");
+  if (!target) return;
+  titleObserver = new MutationObserver((mutations) => {
+    for (let i = 0; i < mutations.length; i++) {
+      const m = mutations[i];
+      if (m.target?.nodeName === "TITLE" || m.target?.parentNode?.nodeName === "TITLE") {
+        fixTitle();
+        return;
+      }
+      if (m.addedNodes) {
+        for (let j = 0; j < m.addedNodes.length; j++) {
+          if (m.addedNodes[j].nodeName === "TITLE") {
+            fixTitle();
+            return;
+          }
+        }
+      }
+    }
+  });
+  // Observe <head> subtree so both in-place text edits and React 19 hoisted <title> elements are caught
+  titleObserver.observe(target, { childList: true, characterData: true, subtree: true });
 }
 
 /* --------------------------------------------------------------------------
@@ -294,10 +330,19 @@ function syncBlockedLangCss() {
   }
 }
 
+function isInsideQuoteCard(el, wrapper) {
+  const card = el.closest?.('div[role="link"][data-href]');
+  if (card && card !== wrapper && wrapper.contains(card)) return true;
+  const outerArticle = wrapper.querySelector("article");
+  const elArticle = el.closest?.("article");
+  return Boolean(outerArticle && elArticle && elArticle !== outerArticle);
+}
+
 function detectScriptLang(wrapper) {
   const textEls = wrapper.querySelectorAll('div[dir="auto"]');
   let sample = "";
   for (let i = 0; i < textEls.length; i++) {
+    if (isInsideQuoteCard(textEls[i], wrapper)) continue;
     const t = textEls[i].textContent;
     if (t && t.length > sample.length) sample = t;
   }
@@ -331,11 +376,17 @@ function stampWrapperLanguage(wrapper, tweetId, refresh = false) {
     return;
   }
   if (!refresh && wrapper.hasAttribute("data-ct-lang")) return;
-  // Only post text carries [lang] on a div; UI buttons like <button lang="en"> are ignored
-  const domLang = wrapper
-    .querySelector('[data-testid="tweetText"][lang], div[dir="auto"][lang]')
-    ?.getAttribute("lang")
-    ?.toLowerCase();
+  // Only outer post text carries [lang] on a div; ignore UI buttons and embedded quote cards
+  const langEls = wrapper.querySelectorAll('[data-testid="tweetText"][lang], div[dir="auto"][lang]');
+  let domLang = null;
+  for (let i = 0; i < langEls.length; i++) {
+    if (isInsideQuoteCard(langEls[i], wrapper)) continue;
+    const code = langEls[i].getAttribute("lang")?.toLowerCase();
+    if (code) {
+      domLang = code;
+      break;
+    }
+  }
   const lang = domLang || detectScriptLang(wrapper);
   if (!lang) wrapper.removeAttribute("data-ct-lang");
   else if (wrapper.getAttribute("data-ct-lang") !== lang) wrapper.setAttribute("data-ct-lang", lang);
@@ -352,7 +403,7 @@ export function isAdWrapper(wrapper, tweetId) {
   if (!wrapper.parentElement?.hasAttribute("data-index")) return false;
   const article = wrapper.querySelector("article");
   // Only judge once the action bar exists, so half-rendered posts are never collapsed
-  if (!article || !article.querySelector("[data-engagement-action]")) return false;
+  if (!article || !article.querySelector("[data-engagement-action], button.x-engagement-button")) return false;
   const links = article.querySelectorAll('a[href*="/status/"]');
   for (let i = 0; i < links.length; i++) {
     const href = links[i].getAttribute("href") || "";
@@ -437,6 +488,10 @@ export function processLinkElement(anchor) {
   if (!anchor || anchor.tagName !== "A") return;
   const rawHref = anchor.getAttribute("href");
   if (!rawHref) return;
+  const isTco = TCO_RE.test(rawHref);
+  const doneKey = `${currentSettings.strictPrivacy ? "1" : "0"}:${rawHref}`;
+  // Fast path: already processed with current privacy setting and not waiting on t.co expansion
+  if (!isTco && anchor.dataset.ctLinkDone === doneKey) return;
 
   // Harden external links for privacy
   if (
@@ -457,10 +512,11 @@ export function processLinkElement(anchor) {
       anchor.setAttribute("referrerpolicy", "no-referrer");
     }
     anchor.relList.add("noopener", "noreferrer");
+    if (!isTco) anchor.dataset.ctLinkDone = `1:${cleaned}`;
   }
 
   if (!currentSettings.unshortenTco) return;
-  if (!TCO_RE.test(rawHref)) return;
+  if (!isTco) return;
 
   const expanded = resolveExpandedUrl(anchor);
   if (!validDestination(expanded)) return;
@@ -474,6 +530,7 @@ export function processLinkElement(anchor) {
   anchor.setAttribute("title", finalUrl);
   anchor.dataset.ctExpandedHref = finalUrl;
   anchor.dataset.ctUnshortened = "1";
+  anchor.dataset.ctLinkDone = `${currentSettings.strictPrivacy ? "1" : "0"}:${finalUrl}`;
 }
 
 function restoreOriginalTcoLinks() {
@@ -491,12 +548,49 @@ function restoreOriginalTcoLinks() {
     delete a.dataset.ctOrigHref;
     delete a.dataset.ctExpandedHref;
     delete a.dataset.ctUnshortened;
+    delete a.dataset.ctLinkDone;
   }
 }
 
 /* --------------------------------------------------------------------------
    5. QUICK CLEAN COPY LINK ACTION (ZERO TRACKING PARAMS)
    -------------------------------------------------------------------------- */
+const RESERVED_PROFILE_PATHS = new Set([
+  "home",
+  "explore",
+  "notifications",
+  "messages",
+  "search",
+  "settings",
+  "compose",
+  "i",
+  "hashtag",
+  "tos",
+  "privacy",
+]);
+
+function isDirectArticleNode(el, article) {
+  if (!el || el.closest("article") !== article) return false;
+  // Quote cards are div[role=link][data-href] inside the article: their links belong to the quoted tweet
+  const card = el.closest("[data-href]");
+  if (card && article.contains(card)) return false;
+  return true;
+}
+
+function getArticleAuthorHandle(article) {
+  const links = article.querySelectorAll('a[href^="/"]');
+  for (let i = 0; i < links.length; i++) {
+    const a = links[i];
+    if (!isDirectArticleNode(a, article)) continue;
+    const href = (a.getAttribute("href") || "").split(/[?#]/)[0];
+    const m = href.match(/^\/([A-Za-z0-9_]{1,32})$/);
+    if (!m) continue;
+    const handle = m[1].toLowerCase();
+    if (!RESERVED_PROFILE_PATHS.has(handle)) return handle;
+  }
+  return null;
+}
+
 export function getArticleCanonicalUrl(article) {
   if (!article) return null;
   const isNested = Boolean(article.parentElement?.closest("article"));
@@ -507,20 +601,51 @@ export function getArticleCanonicalUrl(article) {
     if (fromWrapper) return fromWrapper;
   }
 
+  const ownStatusLinks = [];
   const links = article.querySelectorAll('a[href*="/status/"]');
   for (let i = 0; i < links.length; i++) {
     const a = links[i];
-    if (a.closest("article") !== article) continue;
-    // Quote cards are div[role=link][data-href] inside the article: their links are the quoted tweet's
-    const card = a.closest("[data-href]");
-    if (card && article.contains(card)) continue;
+    if (isDirectArticleNode(a, article)) ownStatusLinks.push(a);
+  }
+
+  // On a status detail page, the focal tweet has no div[data-href] wrapper and may contain
+  // media-linked tweets (e.g. embedded video source) BEFORE its own timestamp link.
+  // Match the current status page URL first before inspecting arbitrary status links.
+  const pageUrl = canonicalTweetUrl(location.href);
+  if (!isNested && pageUrl) {
+    for (let i = 0; i < ownStatusLinks.length; i++) {
+      if (canonicalTweetUrl(ownStatusLinks[i].getAttribute("href") || "") === pageUrl) {
+        return pageUrl;
+      }
+    }
+  }
+
+  // Direct /analytics or /quotes links always belong to this article itself, never to media/quote links.
+  for (let i = 0; i < ownStatusLinks.length; i++) {
+    const href = ownStatusLinks[i].getAttribute("href") || "";
+    if (/\/(?:analytics|quotes)(?:\/|\?|$)/.test(href)) {
+      const clean = canonicalTweetUrl(href);
+      if (clean) return clean;
+    }
+  }
+
+  const authorHandle = getArticleAuthorHandle(article);
+  let fallbackCandidate = null;
+  for (let i = 0; i < ownStatusLinks.length; i++) {
+    const a = ownStatusLinks[i];
     const href = a.getAttribute("href") || "";
     if (/\/(?:analytics|photo|video|quotes|retweets|likes)(?:\/|\?|$)/.test(href)) continue;
     const clean = canonicalTweetUrl(href);
-    if (clean) return clean;
+    if (!clean) continue;
+    // Prefer the article's own permalink (contains <time> or matches the article's author handle)
+    const linkHandle = clean.slice("https://x.com/".length).split("/")[0].toLowerCase();
+    if (a.querySelector("time") || (authorHandle && linkHandle === authorHandle)) {
+      return clean;
+    }
+    if (!fallbackCandidate) fallbackCandidate = clean;
   }
 
-  return canonicalTweetUrl(location.href);
+  return !isNested && pageUrl ? pageUrl : fallbackCandidate || pageUrl;
 }
 
 async function copyTextToClipboard(text) {
@@ -550,8 +675,12 @@ function fallbackCopy(text) {
   }
 }
 
+const copyBtnByArticle = new WeakMap();
+
 export function attachQuickCopy(article) {
   if (!article || !currentSettings.quickCopy) return;
+  const cachedBtn = copyBtnByArticle.get(article);
+  if (cachedBtn && cachedBtn.isConnected && article.contains(cachedBtn)) return;
   // Find the Share button belonging directly to this article (not a quoted nested article)
   const shareButtons = article.querySelectorAll('button[data-engagement-action="share"]');
   let shareBtn = null;
@@ -561,9 +690,23 @@ export function attachQuickCopy(article) {
       break;
     }
   }
+  if (!shareBtn) {
+    const iconShares = article.querySelectorAll('button.x-engagement-button use[href="#icon-share-ios"]');
+    for (let i = 0; i < iconShares.length; i++) {
+      const btn = iconShares[i].closest("button");
+      if (btn && btn.closest("article") === article) {
+        shareBtn = btn;
+        break;
+      }
+    }
+  }
   if (!shareBtn || !shareBtn.parentElement) return;
   const container = shareBtn.parentElement;
-  if (container.querySelector(".ct-copy-btn")) return;
+  const existing = container.querySelector(".ct-copy-btn");
+  if (existing) {
+    copyBtnByArticle.set(article, existing);
+    return;
+  }
 
   // Wear the Share button's own X classes so the action bar stays uniform; ct-copy-btn is only a marker
   const btn = document.createElement("button");
@@ -616,6 +759,7 @@ export function attachQuickCopy(article) {
 
   // Insert right next to Share (Bookmark · Quick Copy · Share)
   container.insertBefore(btn, shareBtn);
+  copyBtnByArticle.set(article, btn);
 }
 
 /* --------------------------------------------------------------------------
@@ -775,6 +919,13 @@ function evaluateForYouDedupe() {
       wasForYouActive = false;
       for (const timer of dwellTimers.values()) clearTimeout(timer);
       dwellTimers.clear();
+      if (seenIntersectionObserver) {
+        seenIntersectionObserver.disconnect();
+      }
+      for (const w of observedWrappers) {
+        delete w.dataset.ctObservedId;
+      }
+      observedWrappers.clear();
       clearLiveDedupeMarks();
     }
     return;
@@ -887,12 +1038,12 @@ export function processSubtree(root) {
 function flushPendingDom() {
   rafPending = false;
   if (pendingNodes.size === 0) return;
-  syncTweetLabels();
-  revealSensitive();
+  if (currentSettings.unblurMedia) revealSensitive();
   const batchSet = new Set(pendingNodes);
   pendingNodes.clear();
 
   let hasTimelineChange = false;
+  let hasTextarea = false;
   for (const node of batchSet) {
     if (!node.isConnected) continue;
     if (node.classList?.contains("ct-copy-btn")) continue;
@@ -901,6 +1052,9 @@ function flushPendingDom() {
     let parent = node.parentElement;
     while (parent && !batchSet.has(parent)) parent = parent.parentElement;
     if (parent) continue;
+    if (!hasTextarea && (node.tagName === "TEXTAREA" || node.querySelector?.("textarea"))) {
+      hasTextarea = true;
+    }
     markWhoToFollow(node);
 
     // Fast targeted work on just the added subtree
@@ -933,6 +1087,10 @@ function flushPendingDom() {
         processLinkElement(links[j]);
       }
     }
+  }
+
+  if (hasTextarea) {
+    syncTweetLabels();
   }
 
   if (hasTimelineChange) {
@@ -1057,23 +1215,52 @@ export function ingestApiMetadata(payload) {
   }
 }
 
-// Classic "Tweet" label on X's own sidebar + home composer buttons: the real text node is renamed.
-// React only rewrites text when its prop changes, so this holds until the button remounts.
-const TWEET_LABEL_TARGETS =
-  '#sidebar-compose-post > span:last-child, main form button[data-slot="xds-button"].bg-btn-primary > span';
+// Classic "Tweet" label + composer marker (X removed <form> from inline/reply composers).
+// Stamps data-ct-composer="1" on the nearest common container of a composer textarea and its
+// primary submit button so clean.css styles both the button and toolbar icons with 0 :has() cost.
+const COMPOSER_TEXTAREA_SEL = 'main textarea, [role="dialog"] textarea';
+function renameButtonLabel(span, on, from, to) {
+  if (!span) return false;
+  if (!on && !span.hasAttribute("data-ct-tweet")) return false;
+  const text = span.firstChild;
+  if (text?.nodeType !== 3 || text.nodeValue !== from) return false;
+  text.nodeValue = to;
+  span.toggleAttribute("data-ct-tweet", on);
+  return true;
+}
+
+function findComposerContainer(textarea) {
+  let el = textarea?.parentElement;
+  for (let depth = 0; depth < 14 && el && el !== document.body && el.tagName !== "MAIN"; depth++) {
+    if (el.querySelector('li[data-index]')) break;
+    if (el.querySelector('button[data-slot="xds-button"].bg-btn-primary')) return el;
+    if (el.getAttribute("role") === "dialog") break;
+    el = el.parentElement;
+  }
+  return null;
+}
+
 function syncTweetLabels() {
   const on = currentSettings.classicAccents;
   const [from, to] = on ? ["Post", "Tweet"] : ["Tweet", "Post"];
-  for (const el of document.querySelectorAll(TWEET_LABEL_TARGETS)) {
-    // Home composer only: replies keep "Reply"
-    const form = el.closest("form");
-    if (form && !form.querySelector('textarea[aria-label="What\'s happening?"]')) continue;
-    if (!on && !el.hasAttribute("data-ct-tweet")) continue;
-    const text = el.firstChild;
-    if (text?.nodeType !== 3 || text.nodeValue !== from) continue;
-    text.nodeValue = to;
-    el.toggleAttribute("data-ct-tweet", on);
-    el.closest("#sidebar-compose-post")?.setAttribute("aria-label", to);
+
+  const sidebarSpan = document.querySelector("#sidebar-compose-post > span:last-child");
+  if (renameButtonLabel(sidebarSpan, on, from, to)) {
+    sidebarSpan.closest("#sidebar-compose-post")?.setAttribute("aria-label", to);
+  }
+
+  const seenContainers = new Set();
+  for (const ta of document.querySelectorAll(COMPOSER_TEXTAREA_SEL)) {
+    const container = findComposerContainer(ta);
+    if (!container || seenContainers.has(container)) continue;
+    seenContainers.add(container);
+    if (container.getAttribute("data-ct-composer") !== "1") {
+      container.setAttribute("data-ct-composer", "1");
+    }
+    // Home/compose post only: replies keep "Reply"
+    if (ta.getAttribute("aria-label") !== "What's happening?") continue;
+    const btnSpan = container.querySelector('button[data-slot="xds-button"].bg-btn-primary > span');
+    renameButtonLabel(btnSpan, on, from, to);
   }
 }
 
@@ -1292,14 +1479,24 @@ export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
     syncBlockedLangCss();
     attachTabSwitchListener();
     attachLinkInteractionGuards();
-    // The dock mounts late and React may remount it: re-check cheaply instead of observing <body>
+    // The dock & compose modal mount outside <main>: re-sync cheaply on compose clicks & a visible-only 5s timer
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (e.target?.closest?.('#sidebar-compose-post, button.x-engagement-button')) {
+          setTimeout(syncTweetLabels, 120);
+        }
+      },
+      { passive: true }
+    );
     attachRefreshButton();
     syncTweetLabels();
     setInterval(() => {
-      attachRefreshButton();
+      if (document.visibilityState === "hidden") return;
+      if (!document.querySelector(".ct-refresh")) attachRefreshButton();
       syncTweetLabels();
-      revealSensitive();
-    }, 2000);
+      if (currentSettings.unblurMedia) revealSensitive();
+    }, 5000);
     attachDomObserver();
     processSubtree(document.querySelector("main") || document.body);
     if (currentSettings.hideForYou) scheduleFollowingSwitch();

@@ -497,3 +497,250 @@ test("img and video poster load photos as WebP (both must match or each photo lo
   img.setAttribute("src", jpg);
   expect(img.getAttribute("src")).toBe(jpg);
 });
+
+test("telemetry blocks 1.1/graphql/ces/p2, api.x.com/1.1/* and sentry.io locally", async () => {
+  const { isTelemetryUrl } = await import("../src/page-hook.js");
+  expect(isTelemetryUrl("https://x.com/i/api/1.1/graphql/ces/p2")).toBe(true);
+  expect(isTelemetryUrl("https://api.x.com/1.1/graphql/ces/p2")).toBe(true);
+  expect(isTelemetryUrl("https://api.x.com/1.1/ces/p2")).toBe(true);
+  expect(isTelemetryUrl("https://api.x.com/1.1/metrics/record")).toBe(true);
+  expect(isTelemetryUrl("https://api.x.com/1.1/branch/init.json")).toBe(true);
+  expect(isTelemetryUrl("https://o30969.ingest.us.sentry.io/api/1/envelope/")).toBe(true);
+  expect(isTelemetryUrl("https://x.com/i/api/graphql/abc/HomeTimeline")).toBe(false);
+});
+
+test("blocked HomeLatestTimeline auto-refresh returns home_latest_timeline_urt schema", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  let calls = 0;
+  const doc: any = {
+    readyState: "complete",
+    documentElement: { getAttribute: (n: string) => (n === "data-ct-no-autorefresh" ? "1" : null) },
+    querySelector: (s: string) => (s === "main li[data-index]" ? {} : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const win: any = {
+    document: doc,
+    location: { href: "https://x.com/home", origin: "https://x.com" },
+    Response,
+    Headers,
+    fetch: async () => {
+      calls++;
+      return new Response('{"data":{"home":{"home_latest_timeline_urt":{"instructions":[]}}}}', {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+  (globalThis as any).document = doc;
+  installPageHooks(win);
+  await win.fetch("https://x.com/i/api/graphql/abc/HomeLatestTimeline", { method: "POST", body: '{"variables":{}}' });
+  expect(calls).toBe(1);
+  const blocked = await win.fetch("https://x.com/i/api/graphql/abc/HomeLatestTimeline", { method: "POST", body: '{"variables":{}}' });
+  expect(calls).toBe(1);
+  expect(await blocked.json()).toEqual({ data: { home: { home_latest_timeline_urt: { instructions: [] } } } });
+});
+
+test("Quick copy on status page copies the focal tweet even when a media-linked tweet appears first", async () => {
+  const win = new Window({ url: "https://x.com/gossipgirls223/status/2136971698163621969" });
+  win.document.body.innerHTML = `<main><article>
+    <a href="/gossipgirls223">@gossipgirls223</a>
+    <a href="/Indie5051/status/2136578075118772623">Indie 505 00:10</a>
+    <a href="/gossipgirls223/status/2136971698163621969">2:45 AM · Dec 27, 2026</a>
+    <a href="/gossipgirls223/status/2136971698163621969/analytics">1,402 Views</a>
+  </article></main>`;
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { getArticleCanonicalUrl } = await import("../src/runtime.js");
+  expect(getArticleCanonicalUrl(win.document.querySelector("article"))).toBe(
+    "https://x.com/gossipgirls223/status/2136971698163621969"
+  );
+
+  // Even when the focal tweet has ONLY a media-linked tweet and no own timestamp link yet
+  win.document.body.innerHTML = `<main><article>
+    <a href="/gossipgirls223">@gossipgirls223</a>
+    <a href="/Indie5051/status/2136578075118772623">Indie 505 00:10</a>
+  </article></main>`;
+  expect(getArticleCanonicalUrl(win.document.querySelector("article"))).toBe(
+    "https://x.com/gossipgirls223/status/2136971698163621969"
+  );
+});
+
+test("Form-less 2026 composer is stamped with data-ct-composer and renamed to Tweet without touching Reply", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = `<main>
+    <div id="home-composer">
+      <div><div><textarea aria-label="What's happening?"></textarea></div></div>
+      <div><button data-slot="xds-button" class="bg-btn-primary"><span>Post</span></button></div>
+    </div>
+    <div id="reply-composer">
+      <div><textarea aria-label="Post your reply"></textarea></div>
+      <button data-slot="xds-button" class="bg-btn-primary"><span>Reply</span></button>
+    </div>
+  </main>`;
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { applySettings } = await import("../src/runtime.js");
+  applySettings({ classicAccents: true, classicBird: false, dedupeForYou: false });
+  expect(win.document.getElementById("home-composer")!.getAttribute("data-ct-composer")).toBe("1");
+  expect(win.document.getElementById("reply-composer")!.getAttribute("data-ct-composer")).toBe("1");
+  expect(win.document.querySelector("#home-composer button")!.textContent).toBe("Tweet");
+  expect(win.document.querySelector("#reply-composer button")!.textContent).toBe("Reply");
+  applySettings({ classicAccents: false, classicBird: false, dedupeForYou: false });
+  expect(win.document.querySelector("#home-composer button")!.textContent).toBe("Post");
+});
+
+test("Classic branding rewrites all hoisted <title> tags and status 'on X:' titles", async () => {
+  const win = new Window({ url: "https://x.com/IlyaApologizer" });
+  win.document.head.innerHTML =
+    '<title>User (@u) / X</title><title>User (@u) / X</title><title>delLa on X: "hi" / X</title>';
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location, MutationObserver: win.MutationObserver });
+  const { applySettings } = await import("../src/runtime.js");
+  applySettings({ classicBird: true, dedupeForYou: false });
+  const texts = [...win.document.head.querySelectorAll("title")].map((t) => t.textContent);
+  expect(texts).toEqual(["User (@u) / Twitter", "User (@u) / Twitter", 'delLa on Twitter: "hi" / Twitter']);
+  applySettings({ classicBird: false, dedupeForYou: false });
+});
+
+test("Language stamping ignores embedded quote card language when outer post has no lang", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = `<main><ul><li data-index="0">
+    <div id="row" data-href="/a/status/999001"><article>
+      <div role="link" data-href="/b/status/999002"><div dir="auto" lang="tr">Türkçe alıntı</div></div>
+    </article></div>
+  </li></ul></main>`;
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { applySettings, processSubtree } = await import("../src/runtime.js");
+  applySettings({ classicBird: false, blockedLangs: ["tr"], dedupeForYou: false });
+  processSubtree(win.document.querySelector("main") as unknown as Element);
+  expect(win.document.getElementById("row")!.getAttribute("data-ct-lang")).toBeNull();
+  applySettings({ classicBird: false, blockedLangs: [], dedupeForYou: false });
+});
+
+test("attachQuickCopy self-heals if React removes the injected button from an article", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML =
+    '<div data-href="/u/status/555"><article><div><button data-engagement-action="share"></button></div></article></div>';
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { attachQuickCopy } = await import("../src/runtime.js");
+  const article = win.document.querySelector("article")!;
+  attachQuickCopy(article);
+  expect(article.querySelectorAll(".ct-copy-btn").length).toBe(1);
+  // Simulate React reconciling the action bar and dropping our injected button
+  article.querySelector(".ct-copy-btn")!.remove();
+  attachQuickCopy(article);
+  expect(article.querySelectorAll(".ct-copy-btn").length).toBe(1);
+});
+
+test("toggling strictPrivacy from OFF to ON still scrubs tracking params on previously seen links", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML =
+    '<main><a href="https://example.org/item?id=1&utm_source=x" referrerpolicy="no-referrer">link</a></main>';
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { applySettings, processLinkElement } = await import("../src/runtime.js");
+  const a = win.document.querySelector("a")!;
+  applySettings({ classicBird: false, strictPrivacy: false, dedupeForYou: false });
+  processLinkElement(a);
+  expect(a.getAttribute("href")).toBe("https://example.org/item?id=1&utm_source=x");
+  applySettings({ classicBird: false, strictPrivacy: true, dedupeForYou: false });
+  expect(a.getAttribute("href")).toBe("https://example.org/item?id=1");
+});
+
+test("compose dialog outside <main> gets data-ct-composer and Tweet label", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = `<div role="dialog" id="dlg">
+    <div><textarea aria-label="What's happening?"></textarea></div>
+    <button data-slot="xds-button" class="bg-btn-primary"><span>Post</span></button>
+  </div>`;
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { applySettings } = await import("../src/runtime.js");
+  applySettings({ classicAccents: true, classicBird: false, dedupeForYou: false });
+  expect(win.document.getElementById("dlg")!.getAttribute("data-ct-composer")).toBe("1");
+  expect(win.document.querySelector("#dlg button")!.textContent).toBe("Tweet");
+});
+
+test("single-pass HomeTimeline filtering emits deduped metadata to win without leaking across windows", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  const payload = JSON.stringify({
+    data: {
+      home: {
+        home_timeline_urt: {
+          instructions: [
+            {
+              entries: [
+                {
+                  entryId: "tweet-1",
+                  content: {
+                    itemContent: {
+                      tweet_results: {
+                        result: {
+                          rest_id: "1",
+                          legacy: {
+                            id_str: "1",
+                            lang: "ja",
+                            entities: {
+                              urls: [{ url: "https://t.co/SinglePass1", expanded_url: "https://example.com/ok" }],
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                { entryId: "promoted-tweet-2", content: {} },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  });
+
+  const makeWin = () => {
+    const msgs: any[] = [];
+    const doc: any = {
+      readyState: "complete",
+      documentElement: { getAttribute: () => null },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener: () => {},
+    };
+    const win: any = {
+      document: doc,
+      location: { href: "https://x.com/home", origin: "https://x.com" },
+      Response,
+      Headers,
+      fetch: async () => new Response(payload, { status: 200, headers: { "content-type": "application/json" } }),
+      postMessage: (data: any) => msgs.push(data),
+    };
+    (globalThis as any).document = doc;
+    installPageHooks(win);
+    return { win, msgs };
+  };
+
+  const first = makeWin();
+  const res1 = await first.win.fetch("https://x.com/i/api/graphql/abc/HomeTimeline", {
+    method: "POST",
+    body: '{"variables":{"cursor":"c1"}}',
+  });
+  expect((await res1.json()).data.home.home_timeline_urt.instructions[0].entries.length).toBe(1);
+  await Bun.sleep(0);
+  expect(first.msgs.length).toBe(1);
+  expect(first.msgs[0].tco["https://t.co/SinglePass1"]).toBe("https://example.com/ok");
+  expect(first.msgs[0].langs["1"]).toBe("ja");
+
+  // Second response with identical metadata on the same window does not re-emit duplicate IPC
+  await first.win.fetch("https://x.com/i/api/graphql/abc/HomeTimeline", {
+    method: "POST",
+    body: '{"variables":{"cursor":"c2"}}',
+  });
+  await Bun.sleep(0);
+  expect(first.msgs.length).toBe(1);
+
+  // Separate window gets its own fresh metadata emission (no module-level Set leak)
+  const second = makeWin();
+  await second.win.fetch("https://x.com/i/api/graphql/abc/HomeTimeline", {
+    method: "POST",
+    body: '{"variables":{"cursor":"c1"}}',
+  });
+  await Bun.sleep(0);
+  expect(second.msgs.length).toBe(1);
+});

@@ -183,9 +183,40 @@ clearLangsBtn?.addEventListener("click", () => {
 });
 
 clearSeenBtn?.addEventListener("click", () => {
-  queryActiveXTab({ type: "CT_CLEAR_SEEN" }, () => {
-    if (seenCountLabel) seenCountLabel.textContent = "0 seen posts remembered";
-  });
+  try {
+    chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] }, (tabs) => {
+      if (chrome.runtime.lastError) {
+        if (seenCountLabel) seenCountLabel.textContent = "Open x.com to clear seen memory";
+        return;
+      }
+      const list = Array.isArray(tabs) ? tabs.filter((t) => t?.id) : [];
+      if (list.length === 0) {
+        if (seenCountLabel) seenCountLabel.textContent = "Open x.com to clear seen memory";
+        return;
+      }
+      let cleared = false;
+      let remaining = list.length;
+      for (const tab of list) {
+        chrome.tabs.sendMessage(tab.id, { type: "CT_CLEAR_SEEN" }, (res) => {
+          if (!chrome.runtime.lastError && res?.ok) cleared = true;
+          remaining--;
+          if (remaining === 0 && seenCountLabel) {
+            seenCountLabel.textContent = cleared
+              ? "0 seen posts remembered"
+              : "Reload x.com tab to clear seen memory";
+          }
+        });
+      }
+    });
+  } catch {
+    queryActiveXTab({ type: "CT_CLEAR_SEEN" }, (res) => {
+      if (seenCountLabel) {
+        seenCountLabel.textContent = res?.ok
+          ? "0 seen posts remembered"
+          : "Open x.com to clear seen memory";
+      }
+    });
+  }
 });
 
 document.getElementById("reset-btn")?.addEventListener("click", () => {
