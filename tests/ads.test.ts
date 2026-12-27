@@ -121,7 +121,7 @@ describe("DOM ad fallback (anonymized Dec 2026 XDS fixture)", () => {
     const { isAdWrapper, processLinkElement } = await import("../src/runtime.js");
 
     const wrappers = [...win.document.querySelectorAll("li[data-index] > div[data-href]")];
-    expect(wrappers.length).toBe(4);
+    expect(wrappers.length).toBe(9);
     const flagged = wrappers
       .filter((w) => isAdWrapper(w, w.getAttribute("data-href")!.split("/").pop()))
       .map((w) => w.getAttribute("data-href"));

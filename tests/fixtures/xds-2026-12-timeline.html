@@ -1,52 +1,262 @@
 <!DOCTYPE html>
-<!-- Anonymized structure of the Dec 2026 XDS home timeline (from a real snapshot).
+<!-- Anonymized 2026 XDS home page fixture (nav, composer, tabs, timeline, sidebar, dock).
      Organic posts link to their own /status/<id> via the timestamp; ads never do. -->
-<html lang="en" data-theme="dark"><body><main><ul>
-  <!-- 0: organic post with a quoted post -->
-  <li data-index="0"><div role="link" data-href="/alice/status/1001">
-    <a aria-hidden="true" href="https://x.com/alice/status/1001" tabindex="-1"></a>
-    <article>
-      <a href="https://x.com/alice"><div dir="auto">Alice</div></a>
-      <a href="https://x.com/alice/status/1001">1h</a>
-      <div dir="auto" lang="en"><span>Hello world</span></div>
-      <a href="https://example.org/post?utm_source=x&amp;id=7" rel="noopener noreferrer" target="_blank">example.org</a>
-      <div><a href="https://x.com/bob/status/2002">quoted</a></div>
-      <div role="group">
-        <div data-engagement-action="reply"><button type="button"></button></div>
-        <a href="https://x.com/alice/status/1001/analytics">5</a>
-        <button data-engagement-action="share" type="button"></button>
+<html lang="en" data-theme="dark">
+<head>
+  <title>Home / X</title>
+  <link rel="icon" href="https://x.com/favicon.ico">
+</head>
+<body>
+  <div id="react-root">
+    <div>
+      <div>
+        <header>
+          <nav aria-label="Primary">
+            <a aria-label="X" href="/home"><svg data-icon="icon-logo-x"></svg></a>
+            <a href="/home" aria-current="page"><span data-label="1">Home</span></a>
+            <a href="/explore"><span data-label="1">Explore</span></a>
+            <a href="/notifications"><span data-label="1">Notifications</span></a>
+            <a href="/i/chat"><span data-label="1">Chat</span></a>
+            <a href="/i/grok"><span data-label="1">Grok</span></a>
+            <a href="/i/history"><span data-label="1">Bookmarks</span></a>
+            <a href="/i/calls"><span data-label="1">Calls</span></a>
+            <a href="/i/connect_people"><span data-label="1">Follow</span></a>
+            <a href="/compose/articles"><span data-label="1">Articles</span></a>
+            <a href="/i/premium_sign_up" data-testid="premium-signup-tab"><span data-label="1">Premium</span></a>
+            <a href="/i/jf/creators/studio"><span data-label="1">Creator Studio</span></a>
+            <a href="/alice" aria-label="Profile"><span data-label="1">Profile</span></a>
+            <a id="sidebar-compose-post" href="/compose/post" aria-label="Post"><span></span><span>Post</span></a>
+          </nav>
+        </header>
+
+        <main>
+          <div role="tablist">
+            <button role="tab" data-pinned-timeline="for-you" aria-selected="false">
+              <span>For you</span><div data-tab-underline="true"></div>
+            </button>
+            <button role="tab" data-pinned-timeline="following" aria-selected="true">
+              <span>Following</span><div data-tab-underline="true"></div>
+            </button>
+            <button role="tab" data-pinned-timeline="list-1" aria-selected="false"><span>Tech</span></button>
+            <button role="tab" data-pinned-timeline="list-2" aria-selected="false"><span>Design</span></button>
+          </div>
+
+          <form>
+            <textarea aria-label="What's happening?"></textarea>
+            <div data-truncated-item="1"><button type="button"><svg data-icon="icon-logo-grok"></svg></button></div>
+            <button type="submit" data-slot="xds-button" class="bg-btn-primary"><span>Post</span></button>
+          </form>
+
+          <ul>
+            <!-- 0: organic English post with inline t.co title link, tracked link and quoted post -->
+            <li data-index="0"><div role="link" data-href="/alice/status/1001">
+              <a aria-hidden="true" href="https://x.com/alice/status/1001" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/alice"><div dir="auto">Alice</div></a>
+                <span role="button"><svg><use href="#icon-verified-premium-color"></use></svg></span>
+                <a href="https://x.com/alice/status/1001">1h</a>
+                <button type="button" class="x-engagement-button"><svg data-icon="icon-logo-grok"></svg></button>
+                <div dir="auto" lang="en"><span>Hello world </span><a href="https://t.co/inline01" title="https://news.example/2026/12/08/story-one?utm_source=x">news.example/2026/12/08/st…</a></div>
+                <a href="https://example.org/post?utm_source=x&amp;id=7" rel="noopener noreferrer" target="_blank">example.org</a>
+                <div role="link" data-href="/bob/status/2002"><a href="https://x.com/bob/status/2002">quoted</a></div>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/alice/status/1001/analytics">5</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 1: ad with "Ad from" card (twclid), Turkish text, and no timestamp -->
+            <li data-index="1"><div role="link" data-href="/shop/status/3003">
+              <a aria-hidden="true" href="https://x.com/shop/status/3003" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/shop"><div dir="auto">shop.example</div></a>
+                <span role="button"><svg><use href="#icon-verified-business-color"></use></svg></span>
+                <div dir="auto" lang="tr"><span>Şimdi incele</span></div>
+                <a href="https://shop.example/p?utm_source=x&amp;utm_medium=cpc&amp;twclid=abc" rel="noopener noreferrer" target="_blank"><div>Ad from shop.example</div></a>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/shop/status/3003/analytics">9.5M</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 2: ad without card or twclid: only the missing timestamp gives it away -->
+            <li data-index="2"><div role="link" data-href="/brand/status/4004">
+              <a aria-hidden="true" href="https://x.com/brand/status/4004" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/brand"><div dir="auto">Brand</div></a>
+                <span role="button"><svg><use href="#icon-verified-business-color"></use></svg></span>
+                <div dir="auto" lang="en"><span>Try our app</span></div>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/brand/status/4004/analytics">2M</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 3: organic English post with opaque card t.co links (resolved via GraphQL metadata) -->
+            <li data-index="3"><div role="link" data-href="/dave/status/5001">
+              <a aria-hidden="true" href="https://x.com/dave/status/5001" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/dave"><div dir="auto">Dave</div></a>
+                <span role="button"><svg><use href="#icon-verified-government-color"></use></svg></span>
+                <a href="https://x.com/dave/status/5001">2h</a>
+                <button type="button" class="x-engagement-button"><svg data-icon="icon-logo-grok"></svg></button>
+                <div dir="auto" lang="en"><span>Great write-up</span></div>
+                <div>
+                  <a href="https://t.co/card0001" target="_blank">blog.example</a>
+                  <a href="https://t.co/card0001" target="_blank">Read article</a>
+                </div>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/dave/status/5001/analytics">420</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 4: organic English post -->
+            <li data-index="4"><div role="link" data-href="/erin/status/5002">
+              <a aria-hidden="true" href="https://x.com/erin/status/5002" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/erin"><div dir="auto">Erin</div></a>
+                <span role="button"><svg><use href="#icon-verified-premium-color"></use></svg></span>
+                <a href="https://x.com/erin/status/5002">3h</a>
+                <button type="button" class="x-engagement-button"><svg data-icon="icon-logo-grok"></svg></button>
+                <div dir="auto" lang="en"><span>Shipping an update today</span></div>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/erin/status/5002/analytics">980</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 5: organic Japanese post without DOM [lang] (script fallback + GraphQL lang) -->
+            <li data-index="5"><div role="link" data-href="/hana/status/5003">
+              <a aria-hidden="true" href="https://x.com/hana/status/5003" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/hana"><div dir="auto">Hana</div></a>
+                <span role="button"><svg><use href="#icon-verified-premium-color"></use></svg></span>
+                <a href="https://x.com/hana/status/5003">4h</a>
+                <button type="button" class="x-engagement-button"><svg data-icon="icon-logo-grok"></svg></button>
+                <div dir="auto"><span>こんにちは世界、新しいリリースです</span></div>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/hana/status/5003/analytics">1.2K</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 6: organic Japanese post with English UI button ("Show more") -->
+            <li data-index="6"><div role="link" data-href="/ken/status/5004">
+              <a aria-hidden="true" href="https://x.com/ken/status/5004" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/ken"><div dir="auto">Ken</div></a>
+                <span role="button"><svg><use href="#icon-verified-business-color"></use></svg></span>
+                <a href="https://x.com/ken/status/5004">5h</a>
+                <button type="button" class="x-engagement-button"><svg data-icon="icon-logo-grok"></svg></button>
+                <div dir="auto"><span>テスト投稿の本文です</span></div>
+                <button type="button" lang="en">Show more</button>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/ken/status/5004/analytics">310</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 7: organic English post with government badge -->
+            <li data-index="7"><div role="link" data-href="/mira/status/5005">
+              <a aria-hidden="true" href="https://x.com/mira/status/5005" tabindex="-1"></a>
+              <article>
+                <div class="x-avatar"></div>
+                <a href="https://x.com/mira"><div dir="auto">Mira</div></a>
+                <span role="button"><svg><use href="#icon-verified-government-color"></use></svg></span>
+                <a href="https://x.com/mira/status/5005">6h</a>
+                <button type="button" class="x-engagement-button"><svg data-icon="icon-logo-grok"></svg></button>
+                <div dir="auto" lang="en"><span>Weather advisory cleared</span></div>
+                <div role="group">
+                  <button data-engagement-action="reply" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="retweet" class="x-engagement-button" type="button"></button>
+                  <button data-engagement-action="like" class="x-engagement-button" type="button"></button>
+                  <div><a href="https://x.com/mira/status/5005/analytics">75</a></div>
+                  <div><button data-engagement-action="share" class="x-engagement-button" type="button"><span></span></button></div>
+                </div>
+              </article>
+            </div></li>
+
+            <!-- 8: organic post still rendering (no action bar yet): must not be judged as an ad -->
+            <li data-index="8"><div role="link" data-href="/carol/status/5006">
+              <article><a href="https://x.com/carol"><div dir="auto">Carol</div></a></article>
+            </div></li>
+          </ul>
+        </main>
+
+        <aside>
+          <form role="search"><input type="search" placeholder="Search"></form>
+          <section>
+            <h2>Subscribe to Premium</h2>
+            <a href="/i/premium_sign_up">Subscribe</a>
+          </section>
+          <section>
+            <h2>Today's News</h2>
+            <a href="/i/trending/1">Headline</a>
+          </section>
+          <section>
+            <h2>What's happening</h2>
+            <ul>
+              <li><a href="/search?q=coffee&amp;vertical=trends">Coffee</a></li>
+              <li>
+                <svg data-icon="icon-promoted-square-fill"></svg>
+                <a href="/search?q=promo&amp;promoted_trend_click=1">Sponsored Trend</a>
+              </li>
+            </ul>
+          </section>
+          <section>
+            <h2>Who to follow</h2>
+            <a href="/i/connect_people">Show more</a>
+          </section>
+          <nav aria-label="Footer">
+            <a href="/tos">Terms of Service</a>
+          </nav>
+        </aside>
       </div>
-    </article>
-  </div></li>
-  <!-- 1: ad with "Ad from" card (twclid) and no timestamp -->
-  <li data-index="1"><div role="link" data-href="/shop/status/3003">
-    <a aria-hidden="true" href="https://x.com/shop/status/3003" tabindex="-1"></a>
-    <article>
-      <a href="https://x.com/shop"><div dir="auto">shop.example</div></a>
-      <div dir="auto" lang="tr"><span>Buy now</span></div>
-      <a href="https://shop.example/p?utm_source=x&amp;utm_medium=cpc&amp;twclid=abc" rel="noopener noreferrer" target="_blank"><div>Ad from shop.example</div></a>
-      <div role="group">
-        <div data-engagement-action="reply"><button type="button"></button></div>
-        <a href="https://x.com/shop/status/3003/analytics">9.5M</a>
-        <button data-engagement-action="share" type="button"></button>
-      </div>
-    </article>
-  </div></li>
-  <!-- 2: ad without card or twclid: only the missing timestamp gives it away -->
-  <li data-index="2"><div role="link" data-href="/brand/status/4004">
-    <a aria-hidden="true" href="https://x.com/brand/status/4004" tabindex="-1"></a>
-    <article>
-      <a href="https://x.com/brand"><div dir="auto">Brand</div></a>
-      <div dir="auto" lang="en"><span>Try our app</span></div>
-      <div role="group">
-        <div data-engagement-action="reply"><button type="button"></button></div>
-        <a href="https://x.com/brand/status/4004/analytics">2M</a>
-        <button data-engagement-action="share" type="button"></button>
-      </div>
-    </article>
-  </div></li>
-  <!-- 3: organic post still rendering (no action bar yet): must not be judged -->
-  <li data-index="3"><div role="link" data-href="/carol/status/5005">
-    <article><a href="https://x.com/carol"><div dir="auto">Carol</div></a></article>
-  </div></li>
-</ul></main></body></html>
+    </div>
+  </div>
+
+  <div data-slot="xds-dock">
+    <div data-slot="xds-dock-window">
+      <button type="button" data-slot="xds-dock-launcher">
+        <svg data-icon="icon-logo-grok"></svg>
+      </button>
+    </div>
+  </div>
+</body>
+</html>

@@ -4,18 +4,19 @@ import { join } from "node:path";
 import { Window } from "happy-dom";
 
 const ROOT = join(import.meta.dir, "..");
+const FIXTURE_PATH = join(import.meta.dir, "fixtures/xds-2026-12-timeline.html");
 // Real x.com pages hold someone's private feed, so they are never committed.
 // Save x.com/home with SingleFile and run: CT_SNAPSHOT=/path/to/page.html bun test
 const SNAPSHOT_PATH = process.env.CT_SNAPSHOT || "";
 const HAS_SNAPSHOT = SNAPSHOT_PATH !== "" && existsSync(SNAPSHOT_PATH);
 const VERSION = JSON.parse(readFileSync(join(import.meta.dir, "../package.json"), "utf8")).version;
 
-let rawStrippedHtml = "";
+const fixtureHtml = readFileSync(FIXTURE_PATH, "utf8");
 let doc: Document;
 
-function makeSnapshotWindow(url = "https://x.com/home") {
+function makeFixtureWindow(url = "https://x.com/home", html = fixtureHtml) {
   const win = new Window({ url });
-  win.document.write(rawStrippedHtml);
+  win.document.write(html);
   return win;
 }
 
@@ -31,17 +32,11 @@ function bindGlobals(win: Window) {
 }
 
 beforeAll(() => {
-  if (!HAS_SNAPSHOT) return;
-  const rawHtml = readFileSync(SNAPSHOT_PATH, "utf8");
-  rawStrippedHtml = rawHtml
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
-
-  const win = makeSnapshotWindow();
+  const win = makeFixtureWindow();
   doc = win.document as unknown as Document;
 });
 
-describe.skipIf(!HAS_SNAPSHOT)("2026 XDS DOM selector precision (zero false positives)", () => {
+describe("2026 XDS DOM selector precision (zero false positives)", () => {
   test("Classic Twitter Bird & Tweet button targets match cleanly", () => {
     expect(doc.querySelectorAll('a[aria-label="X"][href="/home"]').length).toBeGreaterThan(0);
     expect(doc.querySelectorAll("#sidebar-compose-post").length).toBe(1);
@@ -97,17 +92,18 @@ describe.skipIf(!HAS_SNAPSHOT)("2026 XDS DOM selector precision (zero false posi
     expect(doc.querySelector('nav[aria-label="Primary"] a[aria-label="Profile"]')).not.toBeNull();
   });
 
-  test("Promoted ads & promoted trends caught with 100% precision (2/2 ads, 0/6 organic)", () => {
-    const allItems = doc.querySelectorAll("li[data-index] > div[data-href]");
+  test("Promoted ads & promoted trends caught with 100% precision (2/2 ads, 0/6 organic)", async () => {
+    const { isAdWrapper } = await import("../src/runtime.js");
+    const allItems = [...doc.querySelectorAll("li[data-index] > div[data-href]")];
     const adItems = doc.querySelectorAll('li[data-index] > div[data-href]:has(a[href*="twclid="])');
-    expect(allItems.length).toBe(8);
-    expect(adItems.length).toBe(2);
+    expect(allItems.length).toBe(9);
+    expect(adItems.length).toBe(1);
+    expect(adItems[0].getAttribute("data-href")).toBe("/shop/status/3003");
 
-    const adHrefs = [...adItems].map((el) => el.getAttribute("data-href"));
-    expect(adHrefs).toEqual([
-      "/lilkookygames/status/2109339027497427197",
-      "/BioxcinOfficial/status/2118574970313871395",
-    ]);
+    const detected = allItems
+      .filter((el) => isAdWrapper(el, el.getAttribute("data-href")?.split("/").pop()))
+      .map((el) => el.getAttribute("data-href"));
+    expect(detected).toEqual(["/shop/status/3003", "/brand/status/4004"]);
 
     expect(
       doc.querySelectorAll('aside li:has([data-icon="icon-promoted-square-fill"])').length
@@ -139,7 +135,7 @@ describe.skipIf(!HAS_SNAPSHOT)("2026 XDS DOM selector precision (zero false posi
     );
     const allBadges = doc.querySelectorAll('span[role="button"]:has(use[href^="#icon-verified-"])');
     expect(paid.length).toBe(3);
-    expect(allBadges.length).toBe(9);
+    expect(allBadges.length).toBe(8);
   });
 
   test("Right sidebar cards targeted cleanly while keeping Search box intact", () => {
@@ -483,9 +479,9 @@ describe("Strict Privacy Shield & Tracking URL Scrubbing", () => {
   });
 });
 
-describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Dedupe, and Language Filter on 2026 Snapshot", () => {
+describe("t.co Unshortening, Quick Clean Copy, For You Dedupe, and Language Filter on 2026 Fixture", () => {
   test("Unshortens inline title t.co links AND GraphQL-resolved card t.co links with tracking stripped", async () => {
-    const win = makeSnapshotWindow("https://x.com/home");
+    const win = makeFixtureWindow("https://x.com/home");
     bindGlobals(win);
 
     const { applySettings, processSubtree, ingestApiMetadata } = await import("../src/runtime.js");
@@ -493,32 +489,34 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
     processSubtree(win.document.querySelector("main") as unknown as Element);
 
     // Inline link resolved immediately from title attribute
-    const inlineResolved = win.document.querySelector('a[data-ct-orig-href="https://t.co/bYpmRK4q8I"]');
+    const inlineResolved = win.document.querySelector('a[data-ct-orig-href="https://t.co/inline01"]');
     expect(inlineResolved).not.toBeNull();
     expect(inlineResolved?.getAttribute("href")).toBe(
-      "https://thetrailercrypt.com/2026/12/08/exclusive/godzilla-x-kong-supernova-trailer-reveals-a-cosmic-threat"
+      "https://news.example/2026/12/08/story-one"
     );
     expect(inlineResolved?.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(inlineResolved?.getAttribute("rel")).toContain("noreferrer");
 
-    // Card links (no title in DOM) resolved once GraphQL tap delivers expanded_url
+    // Card links (no title in DOM) stay t.co until GraphQL tap delivers expanded_url
+    const unresolvedCards = win.document.querySelectorAll('a[href="https://t.co/card0001"]');
+    expect(unresolvedCards.length).toBe(2);
     ingestApiMetadata({
       tco: {
-        "https://t.co/0wu2jzd8zQ":
-          "https://onejailbreak.com/fruitbasket-cydia-gta-vi?utm_source=x&fbclid=deadbeef",
+        "https://t.co/card0001":
+          "https://blog.example/deep-dive?utm_source=x&fbclid=deadbeef",
       },
       langs: {},
     });
 
-    const cardLinks = win.document.querySelectorAll('a[data-ct-orig-href="https://t.co/0wu2jzd8zQ"]');
+    const cardLinks = win.document.querySelectorAll('a[data-ct-orig-href="https://t.co/card0001"]');
     expect(cardLinks.length).toBe(2);
     for (const a of cardLinks) {
-      expect(a.getAttribute("href")).toBe("https://onejailbreak.com/fruitbasket-cydia-gta-vi");
+      expect(a.getAttribute("href")).toBe("https://blog.example/deep-dive");
     }
   });
 
-  test("Quick Clean Copy button injects on all 8 tweets and copies zero-tracking canonical URL", async () => {
-    const win = makeSnapshotWindow("https://x.com/home");
+  test("Quick Clean Copy button injects on all 8 rendered tweets and copies zero-tracking canonical URL", async () => {
+    const win = makeFixtureWindow("https://x.com/home");
     let copied = "";
     Object.defineProperty(win.navigator, "clipboard", {
       value: {
@@ -540,17 +538,17 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
     // Clicking first tweet's copy button copies canonical URL without ?s/&t
     (copyBtns[0] as unknown as HTMLButtonElement).click();
     await new Promise((r) => setTimeout(r, 10));
-    expect(copied).toBe("https://x.com/sentdefender/status/2131008720398176704");
+    expect(copied).toBe("https://x.com/alice/status/1001");
     expect(copyBtns[0].getAttribute("data-copied")).toBe("1");
   });
 
   test("For You deduplication hides previously-seen & duplicate posts ONLY on For You tab", async () => {
-    const win = makeSnapshotWindow("https://x.com/home");
+    const win = makeFixtureWindow("https://x.com/home");
     const nowSec = Math.floor(Date.now() / 1000);
     // Simulate tweet #0 having been seen in a previous session
     win.localStorage.setItem(
       "cleantwitter_seen_foryou_v1",
-      JSON.stringify([["2131008720398176704", nowSec - 60]])
+      JSON.stringify([["1001", nowSec - 60]])
     );
     bindGlobals(win);
 
@@ -558,14 +556,14 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
       "../src/runtime.js"
     );
     loadSeenStore();
-    applySettings({ hideForYou: false, dedupeForYou: true });
+    applySettings({ hideForYou: false, dedupeForYou: true, blockedLangs: [] });
 
     const forYouTab = win.document.querySelector('button[data-pinned-timeline="for-you"]');
     const followingTab = win.document.querySelector('button[data-pinned-timeline="following"]');
     const item0 = win.document.querySelector('li[data-index="0"] > div[data-href]');
     const item4 = win.document.querySelector('li[data-index="4"] > div[data-href]');
 
-    // Snapshot starts on Following tab -> must NOT hide seen tweets on Following
+    // Fixture starts on Following tab -> must NOT hide seen tweets on Following
     processSubtree(win.document.querySelector("main") as unknown as Element);
     expect(item0?.hasAttribute("data-ct-deduped")).toBe(false);
 
@@ -602,7 +600,7 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
 
     // Marking item4 seen during THIS session must NOT wipe item4 when leaving & returning to For You (Back nav fix!)
     const { markTweetSeen } = await import("../src/runtime.js");
-    markTweetSeen("2131002772271083939");
+    markTweetSeen("5002");
     forYouTab?.setAttribute("aria-selected", "false");
     processSubtree(win.document.querySelector("main") as unknown as Element);
     forYouTab?.setAttribute("aria-selected", "true");
@@ -614,7 +612,7 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
   });
 
   test("Language blocking catches DOM [lang], GraphQL lang, and script fallback with zero false positives", async () => {
-    const win = makeSnapshotWindow("https://x.com/home");
+    const win = makeFixtureWindow("https://x.com/home");
     bindGlobals(win);
 
     const { applySettings, buildBlockedLangCss, processSubtree, ingestApiMetadata } = await import(
@@ -628,19 +626,19 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
     applySettings({ blockedLangs: ["tr", "ja"], dedupeForYou: false });
     processSubtree(win.document.querySelector("main") as unknown as Element);
 
-    // Turkish tweet (Item 6) is stamped from its DOM div[dir="auto"][lang="tr"]
+    // Turkish tweet (Item 1) is stamped from its DOM div[dir="auto"][lang="tr"]
     const trMatches = win.document.querySelectorAll('li[data-index] > div[data-href][data-ct-lang="tr"]');
     expect(trMatches.length).toBe(1);
-    expect(trMatches[0].getAttribute("data-href")).toBe("/BioxcinOfficial/status/2118574970313871395");
+    expect(trMatches[0].getAttribute("data-href")).toBe("/shop/status/3003");
 
-    // Auto-translated Japanese tweets (Items 5 & 7) caught by script fallback + GraphQL lang
-    ingestApiMetadata({ tco: {}, langs: { "2130950654718029938": "ja", "2130935559992607083": "ja" } });
+    // Auto-translated Japanese tweets (Items 5 & 6) caught by script fallback + GraphQL lang
+    ingestApiMetadata({ tco: {}, langs: { "5003": "ja", "5004": "ja" } });
     const jaMatches = win.document.querySelectorAll('li[data-index] > div[data-href][data-ct-lang="ja"]');
     expect(jaMatches.length).toBe(2);
 
-    // Ensure <button lang="en">Show more</button> on Japanese tweet (Item 7) does NOT match English selector
-    const item7 = win.document.querySelector('li[data-index="7"] > div[data-href]');
-    expect(item7?.querySelector('div[dir="auto"][lang="en"]')).toBeNull();
+    // Ensure <button lang="en">Show more</button> on Japanese tweet (Item 6) does NOT match English selector
+    const item6 = win.document.querySelector('li[data-index="6"] > div[data-href]');
+    expect(item6?.querySelector('div[dir="auto"][lang="en"]')).toBeNull();
   });
 
   test("Branding & optional For You hide switch still work cleanly", async () => {
@@ -674,6 +672,24 @@ describe.skipIf(!HAS_SNAPSHOT)("t.co Unshortening, Quick Clean Copy, For You Ded
     expect(followingClicked).toBe(true);
   });
 });
+
+if (HAS_SNAPSHOT) {
+  describe("Optional personal snapshot compatibility (CT_SNAPSHOT)", () => {
+    test("core navigation, timeline items and quick copy match on live saved X page", async () => {
+      const stripped = readFileSync(SNAPSHOT_PATH, "utf8")
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "");
+      const win = makeFixtureWindow("https://x.com/home", stripped);
+      bindGlobals(win);
+      expect(win.document.querySelector('nav[aria-label="Primary"]')).not.toBeNull();
+      expect(win.document.querySelectorAll("li[data-index] > div[data-href]").length).toBeGreaterThan(0);
+      const { applySettings, processSubtree } = await import("../src/runtime.js");
+      applySettings({ quickCopy: true, dedupeForYou: false });
+      processSubtree(win.document.querySelector("main") as unknown as Element);
+      expect(win.document.querySelectorAll(".ct-copy-btn").length).toBeGreaterThan(0);
+    });
+  });
+}
 
 describe("Build artifacts integrity", () => {
   test("Extension, userscript, uBlock list and ZIP outputs exist and are valid", () => {
