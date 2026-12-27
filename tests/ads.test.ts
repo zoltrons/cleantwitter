@@ -903,3 +903,180 @@ test("single-pass HomeTimeline filtering emits deduped metadata to win without l
   await Bun.sleep(0);
   expect(second.msgs.length).toBe(1);
 });
+
+test("hidden ads and blocked-language posts never enter history or starve the For You floor", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  const observed = new Set<any>();
+  let report: ((entries: any[]) => void) | null = null;
+  class FakeIO {
+    constructor(cb: (entries: any[]) => void) { report = cb; }
+    observe(el: any) { observed.add(el); }
+    unobserve(el: any) { observed.delete(el); }
+    disconnect() { observed.clear(); }
+  }
+  const { SEEN_STORAGE_KEY } = await import("../src/config.js");
+  const now = Math.floor(Date.now() / 1000);
+  win.localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify([["2004", now - 60]]));
+  win.document.body.innerHTML =
+    '<button role="tab" data-pinned-timeline="for-you" aria-selected="true"></button><main><ul>' +
+    '<li data-index="0"><div data-href="/a/status/2001"><article><a href="/a/status/2001">1m</a><div dir="auto" lang="tr">Merhaba</div><button data-engagement-action="reply"></button></article></div></li>' +
+    '<li data-index="1"><div data-href="/b/status/2002"><article><a href="/b/status/2002">2m</a><div dir="auto" lang="tr">Selam</div><button data-engagement-action="reply"></button></article></div></li>' +
+    '<li data-index="2"><div data-href="/ad/status/2003"><article><div dir="auto" lang="en">Promo</div><a href="https://ad.example/?twclid=1">Ad</a><button data-engagement-action="reply"></button></article></div></li>' +
+    '<li data-index="3"><div id="readable" data-href="/c/status/2004"><article><a href="/c/status/2004">3m</a><div dir="auto" lang="en">Readable</div><button data-engagement-action="reply"></button></article></div></li>' +
+    '<li data-index="4"><div id="later-hidden" data-href="/d/status/2005"><article><a href="/d/status/2005">4m</a><div dir="auto" lang="en">Soon hidden</div><button data-engagement-action="reply"></button></article></div></li>' +
+    "</ul></main>";
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    location: win.location,
+    localStorage: win.localStorage,
+    IntersectionObserver: FakeIO,
+  });
+  try {
+    const { applySettings, loadSeenStore, getSeenEntries, clearSeenForYou } = await import("../src/runtime.js");
+    loadSeenStore();
+    applySettings({ classicBird: false, hideAds: true, blockedLangs: ["tr"], dedupeForYou: true });
+
+    // Only the visible unread post (2005) is observed; 2001/2002 (blocked lang) and 2003 (ad) are excluded.
+    expect([...observed].map((el) => el.getAttribute("data-href"))).toEqual(["/d/status/2005"]);
+    // Floor rescues readable previously-seen post 2004 because visibleCount is 1 (< 3), not 4.
+    expect(win.document.getElementById("readable")!.hasAttribute("data-ct-deduped")).toBe(false);
+
+    // Start dwell on 2005, then hide it via ad mark before dwell finishes -> must NOT be recorded as read.
+    const later = win.document.getElementById("later-hidden")!;
+    report!([{ target: later, isIntersecting: true, intersectionRatio: 0.8 }]);
+    later.setAttribute("data-ct-ad", "2005");
+    await Bun.sleep(1550);
+    expect(getSeenEntries().map(([id]) => id)).toEqual(["2004"]);
+
+    clearSeenForYou();
+    applySettings({ classicBird: false, blockedLangs: [], dedupeForYou: false });
+  } finally {
+    delete (globalThis as any).IntersectionObserver;
+    win.localStorage.clear();
+  }
+});
+
+test("provisional ad marks clear when timestamp arrives and quote twclid links are ignored", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  const frames: Array<() => void> = [];
+  win.document.body.innerHTML = `<main><ul>
+    <li data-index="0"><div id="late-ts" data-href="/alice/status/6101"><article>
+      <div dir="auto" lang="en">Hello</div>
+      <button data-engagement-action="reply"></button>
+    </article></div></li>
+    <li data-index="1"><div id="quoted-ad" data-href="/bob/status/6102"><article>
+      <a href="/bob/status/6102">1m</a>
+      <div role="link" data-href="/promo/status/6103">
+        <a id="qlink" href="https://promo.example/deal?twclid=xyz&utm_source=x">Deal</a>
+      </div>
+      <button data-engagement-action="reply"></button>
+    </article></div></li>
+  </ul></main>`;
+  const env = {
+    window: win,
+    document: win.document,
+    location: win.location,
+    localStorage: win.localStorage,
+    MutationObserver: win.MutationObserver,
+    history: win.history,
+    requestAnimationFrame: (cb: () => void) => frames.push(cb),
+  };
+  const orig = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, env);
+  try {
+    const { bootRuntime, applySettings } = await import("../src/runtime.js");
+    await win.happyDOM.waitUntilComplete();
+    bootRuntime(null, null);
+    applySettings({ classicBird: false, hideAds: true, strictPrivacy: true, dedupeForYou: false, blockedLangs: [] });
+
+    const lateTs = win.document.getElementById("late-ts")!;
+    const quotedAd = win.document.getElementById("quoted-ad")!;
+    // Provisional mark set while timestamp is missing; quote twclid does NOT mark outer organic post
+    expect(lateTs.hasAttribute("data-ct-ad")).toBe(true);
+    expect(quotedAd.hasAttribute("data-ct-ad")).toBe(false);
+    expect(win.document.getElementById("qlink")!.getAttribute("href")).toBe("https://promo.example/deal");
+
+    // Timestamp arrives late -> provisional ad mark clears
+    const ts = win.document.createElement("a");
+    ts.setAttribute("href", "/alice/status/6101");
+    ts.textContent = "1m";
+    lateTs.querySelector("article")!.prepend(ts);
+    await win.happyDOM.waitUntilComplete();
+    while (frames.length) frames.shift()!();
+    expect(lateTs.hasAttribute("data-ct-ad")).toBe(false);
+  } finally {
+    await win.happyDOM.close();
+    for (const k of Object.keys(env)) {
+      if (orig[k]) Object.defineProperty(globalThis, k, orig[k]);
+      else Reflect.deleteProperty(globalThis, k);
+    }
+  }
+});
+
+test("t.co links never guess from visible domain text and wait for authoritative metadata", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  win.document.body.innerHTML = '<main><a id="lnk" href="https://t.co/GuessCheck1">example.org</a></main>';
+  Object.assign(globalThis, { window: win, document: win.document, location: win.location });
+  const { applySettings, processSubtree, ingestApiMetadata } = await import("../src/runtime.js");
+  applySettings({ classicBird: false, unshortenTco: true, strictPrivacy: true, dedupeForYou: false });
+  processSubtree(win.document.querySelector("main") as unknown as Element);
+
+  const lnk = win.document.getElementById("lnk")!;
+  // Must stay t.co rather than guessing https://example.org
+  expect(lnk.getAttribute("href")).toBe("https://t.co/GuessCheck1");
+
+  // Authoritative API metadata resolves to the real destination
+  ingestApiMetadata({ tco: { "https://t.co/GuessCheck1": "https://example.org/story?id=55&utm_source=x" }, langs: {} });
+  expect(lnk.getAttribute("href")).toBe("https://example.org/story?id=55");
+});
+
+test("reused anchor links re-strip tracking parameters and ping without looping on own edits", async () => {
+  const win = new Window({ url: "https://x.com/home" });
+  const frames: Array<() => void> = [];
+  win.document.body.innerHTML =
+    '<main><a id="reused" href="https://example.org/first?utm_source=a" ping="https://x.com/p1">First</a></main>';
+  const env = {
+    window: win,
+    document: win.document,
+    location: win.location,
+    localStorage: win.localStorage,
+    MutationObserver: win.MutationObserver,
+    history: win.history,
+    requestAnimationFrame: (cb: () => void) => frames.push(cb),
+  };
+  const orig = Object.getOwnPropertyDescriptors(globalThis);
+  Object.assign(globalThis, env);
+  try {
+    const { bootRuntime, applySettings } = await import("../src/runtime.js");
+    await win.happyDOM.waitUntilComplete();
+    bootRuntime(null, null);
+    applySettings({ classicBird: false, strictPrivacy: true, unshortenTco: true, dedupeForYou: false });
+
+    const a = win.document.getElementById("reused")!;
+    expect(a.getAttribute("href")).toBe("https://example.org/first");
+    expect(a.hasAttribute("ping")).toBe(false);
+    await win.happyDOM.waitUntilComplete();
+    frames.length = 0;
+
+    // React recycles the anchor with a new tracked href and ping attribute
+    a.setAttribute("href", "https://example.org/second?id=9&utm_source=b");
+    a.setAttribute("ping", "https://x.com/p2");
+    await win.happyDOM.waitUntilComplete();
+    expect(frames.length).toBeGreaterThan(0);
+    while (frames.length) frames.shift()!();
+
+    expect(a.getAttribute("href")).toBe("https://example.org/second?id=9");
+    expect(a.hasAttribute("ping")).toBe(false);
+
+    // Our own cleanup must not schedule another rAF pass
+    await win.happyDOM.waitUntilComplete();
+    expect(frames.length).toBe(0);
+  } finally {
+    await win.happyDOM.close();
+    for (const k of Object.keys(env)) {
+      if (orig[k]) Object.defineProperty(globalThis, k, orig[k]);
+      else Reflect.deleteProperty(globalThis, k);
+    }
+  }
+});

@@ -52,7 +52,6 @@ const WTF_LINK = 'a[href*="/i/connect_people"]';
 const POST_SELECTOR = 'li[data-index] > div[data-href], div[role="article"][data-href*="/status/"]';
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+/i;
 const STATUS_ID_RE = /\/status\/(\d+)/;
-const UNTRUNCATED_URL_RE = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s…]+)?$/i;
 const SEEN_DWELL_MS = 1500; // Must stay visible >= 1.5s to count as genuinely read
 const MIN_VISIBLE_FORYOU_FLOOR = 3; // Never starve live For You feed below 3 posts
 const MAX_META_CACHE = 4000;
@@ -337,11 +336,24 @@ function syncBlockedLangCss() {
 }
 
 function isInsideQuoteCard(el, wrapper) {
-  const card = el.closest?.('div[role="link"][data-href]');
+  const card = el.closest?.('div[role="link"][data-href], [data-href*="/status/"]');
   if (card && card !== wrapper && wrapper.contains(card)) return true;
   const outerArticle = wrapper.querySelector("article");
   const elArticle = el.closest?.("article");
   return Boolean(outerArticle && elArticle && elArticle !== outerArticle);
+}
+
+function isBlockedLang(lang) {
+  if (!lang || !currentSettings.blockedLangs.length) return false;
+  const lower = lang.toLowerCase();
+  return currentSettings.blockedLangs.some((code) => lower === code || lower.startsWith(`${code}-`));
+}
+
+function isHiddenByFilter(wrapper) {
+  if (!wrapper) return true;
+  if (currentSettings.hideAds && wrapper.hasAttribute("data-ct-ad")) return true;
+  if (currentSettings.hideWhoToFollow && wrapper.hasAttribute("data-ct-wtf")) return true;
+  return isBlockedLang(wrapper.getAttribute("data-ct-lang"));
 }
 
 function detectScriptLang(wrapper) {
@@ -361,27 +373,32 @@ function detectScriptLang(wrapper) {
 }
 
 function stampWrapperLanguage(wrapper, tweetId, refresh = false) {
-  if (!wrapper || !tweetId) return;
+  if (!wrapper || !tweetId) return false;
+  const prev = wrapper.getAttribute("data-ct-lang");
   // Never hide the focused tweet on its own status detail page
   const dataHref = wrapper.getAttribute("data-href");
   if (dataHref && dataHref === location.pathname) {
     wrapper.removeAttribute("data-ct-lang");
-    return;
+    return prev !== null;
   }
 
   const apiLang = tweetLangMap.get(tweetId);
   if (apiLang) {
-    if (wrapper.getAttribute("data-ct-lang") !== apiLang) {
+    if (prev !== apiLang) {
       wrapper.setAttribute("data-ct-lang", apiLang);
+      return true;
     }
-    return;
+    return false;
   }
 
   if (currentSettings.blockedLangs.length === 0) {
-    if (refresh) wrapper.removeAttribute("data-ct-lang");
-    return;
+    if (refresh && prev !== null) {
+      wrapper.removeAttribute("data-ct-lang");
+      return true;
+    }
+    return false;
   }
-  if (!refresh && wrapper.hasAttribute("data-ct-lang")) return;
+  if (!refresh && prev !== null) return false;
   // Only outer post text carries [lang] on a div; ignore UI buttons and embedded quote cards
   const langEls = wrapper.querySelectorAll('[data-testid="tweetText"][lang], div[dir="auto"][lang]');
   let domLang = null;
@@ -394,8 +411,15 @@ function stampWrapperLanguage(wrapper, tweetId, refresh = false) {
     }
   }
   const lang = domLang || detectScriptLang(wrapper);
-  if (!lang) wrapper.removeAttribute("data-ct-lang");
-  else if (wrapper.getAttribute("data-ct-lang") !== lang) wrapper.setAttribute("data-ct-lang", lang);
+  if (!lang) {
+    wrapper.removeAttribute("data-ct-lang");
+    return prev !== null;
+  }
+  if (prev !== lang) {
+    wrapper.setAttribute("data-ct-lang", lang);
+    return true;
+  }
+  return false;
 }
 
 /* --------------------------------------------------------------------------
@@ -403,41 +427,62 @@ function stampWrapperLanguage(wrapper, tweetId, refresh = false) {
    2026 XDS ads have no "Promoted" label: they are the only fully-rendered posts
    without a timestamp permalink to themselves, and their cards carry `twclid`.
    -------------------------------------------------------------------------- */
-export function isAdWrapper(wrapper, tweetId) {
-  if (!wrapper || !tweetId) return false;
-  if (wrapper.querySelector('a[href*="twclid="], [data-icon="icon-promoted-square-fill"]')) return true;
-  if (!wrapper.parentElement?.hasAttribute("data-index")) return false;
+function hasDirectAdMarker(wrapper) {
+  const markers = wrapper.querySelectorAll('a[href*="twclid="], [data-icon="icon-promoted-square-fill"]');
+  for (let i = 0; i < markers.length; i++) {
+    const el = markers[i];
+    if (isInsideQuoteCard(el, wrapper)) continue;
+    if (el.tagName !== "A" || /[?&]twclid=/.test(el.getAttribute("href") || "")) return true;
+  }
+  return false;
+}
+
+function classifyAdWrapper(wrapper, tweetId) {
+  if (!wrapper || !tweetId) return null;
+  if (hasDirectAdMarker(wrapper)) return "hard";
+  if (!wrapper.parentElement?.hasAttribute("data-index")) return null;
   const article = wrapper.querySelector("article");
   // Only judge once the action bar exists, so half-rendered posts are never collapsed
-  if (!article || !article.querySelector("[data-engagement-action], button.x-engagement-button")) return false;
+  if (!article || !article.querySelector("[data-engagement-action], button.x-engagement-button")) return null;
   const links = article.querySelectorAll('a[href*="/status/"]');
   for (let i = 0; i < links.length; i++) {
+    if (isInsideQuoteCard(links[i], wrapper)) continue;
     const href = links[i].getAttribute("href") || "";
     const q = href.search(/[?#]/);
-    if ((q < 0 ? href : href.slice(0, q)).endsWith(`/status/${tweetId}`)) return false;
+    if ((q < 0 ? href : href.slice(0, q)).endsWith(`/status/${tweetId}`)) return null;
   }
-  return true;
+  return "provisional";
+}
+
+export function isAdWrapper(wrapper, tweetId) {
+  return classifyAdWrapper(wrapper, tweetId) !== null;
 }
 
 function stampAd(wrapper, tweetId) {
-  if (!currentSettings.hideAds) return;
+  if (!currentSettings.hideAds) return false;
   // Never hide the post on its own detail page
   if (wrapper.getAttribute("data-href") === location.pathname) {
+    const had = wrapper.hasAttribute("data-ct-ad");
     wrapper.removeAttribute("data-ct-ad");
-    return;
+    return had;
   }
-  // The mark stores the post id so a recycled wrapper showing another post gets re-checked
+  // Hard marks (twclid / promoted icon) survive after twclid is stripped; provisional marks re-check as links arrive.
   const mark = wrapper.getAttribute("data-ct-ad");
-  if (mark === tweetId) return;
-  if (isAdWrapper(wrapper, tweetId)) wrapper.setAttribute("data-ct-ad", tweetId);
-  else if (mark) wrapper.removeAttribute("data-ct-ad");
+  if (mark === tweetId) return false;
+  const kind = classifyAdWrapper(wrapper, tweetId);
+  const next = kind === "hard" ? tweetId : kind === "provisional" ? `?${tweetId}` : null;
+  if (next === mark) return false;
+  if (next) wrapper.setAttribute("data-ct-ad", next);
+  else wrapper.removeAttribute("data-ct-ad");
+  return true;
 }
 
 function stampWrapper(wrapper) {
   const id = extractTweetIdFromWrapper(wrapper);
-  if (!id) return;
-  stampAd(wrapper, id);
-  stampWrapperLanguage(wrapper, id);
+  if (!id) return false;
+  const adChanged = stampAd(wrapper, id);
+  const langChanged = stampWrapperLanguage(wrapper, id);
+  return adChanged || langChanged;
 }
 
 /* --------------------------------------------------------------------------
@@ -460,6 +505,21 @@ function validDestination(value) {
   }
 }
 
+function isExternalHttpUrl(rawHref) {
+  return (
+    typeof rawHref === "string" &&
+    /^https?:\/\//i.test(rawHref) &&
+    !/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com(?:\/|$)/i.test(rawHref)
+  );
+}
+
+function clearTcoMeta(anchor) {
+  delete anchor.dataset.ctOrigTitle;
+  delete anchor.dataset.ctOrigHref;
+  delete anchor.dataset.ctExpandedHref;
+  delete anchor.dataset.ctUnshortened;
+}
+
 function resolveExpandedUrl(anchor) {
   const rawHref = anchor.getAttribute("href") || "";
   const key = normalizeTcoKey(rawHref);
@@ -469,49 +529,61 @@ function resolveExpandedUrl(anchor) {
   const fromApi = tcoMap.get(key);
   if (fromApi) return fromApi;
 
-  // 2. XDS DOM `title` attribute (inline links always carry the full expanded URL here)
+  // 2. XDS DOM `title` attribute (inline links carry the full expanded URL here)
   const title = anchor.getAttribute("title");
-  if (title && (title.startsWith("http://") || title.startsWith("https://")) && !TCO_RE.test(title)) {
-    return title;
-  }
-
-  // 3. Untruncated visible URL text fallback (never uses truncated "…" or "From example.com")
-  const text = (anchor.textContent || "").trim();
-  if (
-    text &&
-    !text.includes("…") &&
-    !text.endsWith("...") &&
-    !/^from\s+/i.test(text) &&
-    UNTRUNCATED_URL_RE.test(text)
-  ) {
-    return /^https?:\/\//i.test(text) ? text : `https://${text}`;
-  }
+  if (validDestination(title)) return title;
 
   return null;
+}
+
+function isExternalLinkDone(anchor, rawHref) {
+  if (anchor.dataset.ctExpandedHref && rawHref !== anchor.dataset.ctExpandedHref) return false;
+  const isTco = TCO_RE.test(rawHref);
+  if (isTco) {
+    if (currentSettings.unshortenTco && validDestination(resolveExpandedUrl(anchor))) return false;
+    if (
+      currentSettings.strictPrivacy &&
+      (anchor.hasAttribute("ping") ||
+        anchor.getAttribute("referrerpolicy") !== "no-referrer" ||
+        !anchor.relList.contains("noreferrer"))
+    ) {
+      return false;
+    }
+    return true;
+  }
+  if (!currentSettings.strictPrivacy) return true;
+  return anchor.dataset.ctLinkDone === `1:${rawHref}` && !anchor.hasAttribute("ping");
 }
 
 export function processLinkElement(anchor) {
   if (!anchor || anchor.tagName !== "A") return;
   const rawHref = anchor.getAttribute("href");
   if (!rawHref) return;
+  if (anchor.dataset.ctExpandedHref && rawHref !== anchor.dataset.ctExpandedHref) {
+    clearTcoMeta(anchor);
+  }
   const isTco = TCO_RE.test(rawHref);
   const doneKey = `${currentSettings.strictPrivacy ? "1" : "0"}:${rawHref}`;
   // Fast path: already processed with current privacy setting and not waiting on t.co expansion
-  if (!isTco && anchor.dataset.ctLinkDone === doneKey) return;
+  if (!isTco && anchor.dataset.ctLinkDone === doneKey && !(currentSettings.strictPrivacy && anchor.hasAttribute("ping"))) return;
 
   // Harden external links for privacy
-  if (
-    currentSettings.strictPrivacy &&
-    (rawHref.startsWith("http://") || rawHref.startsWith("https://")) &&
-    !/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com(?:\/|$)/i.test(rawHref)
-  ) {
+  if (currentSettings.strictPrivacy && isExternalHttpUrl(rawHref)) {
     if (anchor.hasAttribute("ping")) anchor.removeAttribute("ping");
     const cleaned = cleanTrackingUrl(rawHref);
     if (cleaned !== rawHref) {
-      // Mark the ad before its twclid marker disappears
+      // Mark the ad before its twclid marker disappears (ignore links inside quote cards)
       const wrapper = anchor.closest(POST_SELECTOR);
       const adId = wrapper && extractTweetIdFromWrapper(wrapper);
-      if (adId && wrapper.getAttribute("data-href") !== location.pathname && /[?&]twclid=/.test(rawHref) && currentSettings.hideAds) wrapper.setAttribute("data-ct-ad", adId);
+      if (
+        adId &&
+        wrapper.getAttribute("data-href") !== location.pathname &&
+        /[?&]twclid=/.test(rawHref) &&
+        currentSettings.hideAds &&
+        !isInsideQuoteCard(anchor, wrapper)
+      ) {
+        wrapper.setAttribute("data-ct-ad", adId);
+      }
       anchor.setAttribute("href", cleaned);
     }
     if (anchor.getAttribute("referrerpolicy") !== "no-referrer") {
@@ -550,10 +622,7 @@ function restoreOriginalTcoLinks() {
       if (a.dataset.ctOrigTitle === undefined) a.removeAttribute("title");
       else a.setAttribute("title", a.dataset.ctOrigTitle);
     }
-    delete a.dataset.ctOrigTitle;
-    delete a.dataset.ctOrigHref;
-    delete a.dataset.ctExpandedHref;
-    delete a.dataset.ctUnshortened;
+    clearTcoMeta(a);
     delete a.dataset.ctLinkDone;
   }
 }
@@ -931,6 +1000,7 @@ export function isForYouActive() {
 
 function stopSeenObserver() {
   seenIntersectionObserver?.disconnect();
+  seenIntersectionObserver = null;
   for (const row of observedWrappers.values()) clearTimeout(row.timer);
   observedWrappers.clear();
 }
@@ -943,15 +1013,33 @@ function ensureSeenObserver() {
       const wrapper = entry.target;
       const row = observedWrappers.get(wrapper);
       if (!row || row.id !== extractTweetIdFromWrapper(wrapper)) continue;
-      if (!entry.isIntersecting || entry.intersectionRatio < 0.5 || wrapper.hasAttribute("data-ct-deduped")) {
+      if (
+        !entry.isIntersecting ||
+        entry.intersectionRatio < 0.5 ||
+        wrapper.hasAttribute("data-ct-deduped") ||
+        isHiddenByFilter(wrapper)
+      ) {
         clearTimeout(row.timer);
         row.timer = null;
+        if (isHiddenByFilter(wrapper)) {
+          seenIntersectionObserver.unobserve(wrapper);
+          observedWrappers.delete(wrapper);
+        }
       } else if (!row.timer && !seenStore.has(row.id)) {
         row.timer = setTimeout(() => {
           row.timer = null;
-          if (!document.hidden && wrapper.isConnected && isForYouActive() &&
-              extractTweetIdFromWrapper(wrapper) === row.id && !wrapper.hasAttribute("data-ct-deduped")) {
+          if (
+            !document.hidden &&
+            wrapper.isConnected &&
+            isForYouActive() &&
+            extractTweetIdFromWrapper(wrapper) === row.id &&
+            !wrapper.hasAttribute("data-ct-deduped") &&
+            !isHiddenByFilter(wrapper)
+          ) {
             markTweetSeen(row.id, wrapper.closest("li[data-index]")?.dataset.index);
+            seenIntersectionObserver.unobserve(wrapper);
+            observedWrappers.delete(wrapper);
+          } else if (isHiddenByFilter(wrapper)) {
             seenIntersectionObserver.unobserve(wrapper);
             observedWrappers.delete(wrapper);
           }
@@ -984,7 +1072,12 @@ function evaluateForYouDedupe() {
   ensureSeenObserver();
   // Observing the same DOM element twice won't start a timer for its new tweet.
   for (const [w, row] of observedWrappers) {
-    if (!w.isConnected || extractTweetIdFromWrapper(w) !== row.id || seenStore.has(row.id)) {
+    if (
+      !w.isConnected ||
+      extractTweetIdFromWrapper(w) !== row.id ||
+      seenStore.has(row.id) ||
+      isHiddenByFilter(w)
+    ) {
       clearTimeout(row.timer);
       seenIntersectionObserver.unobserve(w);
       observedWrappers.delete(w);
@@ -998,6 +1091,7 @@ function evaluateForYouDedupe() {
 
   for (let i = 0; i < wrappers.length; i++) {
     const wrapper = wrappers[i];
+    if (isHiddenByFilter(wrapper)) continue;
     const id = extractTweetIdFromWrapper(wrapper);
     if (!id) continue;
 
@@ -1120,9 +1214,9 @@ function flushPendingDom() {
       hasTimelineChange = true;
       for (let j = 0; j < wrappers.length; j++) stampWrapper(wrappers[j]);
     } else {
-      // Late-rendered parts (action bar, card) land inside an existing post: re-check only that post
+      // Late-rendered parts (action bar, card, timestamp) land inside an existing post: re-check only that post
       const outer = node.closest?.(POST_SELECTOR);
-      if (outer) stampWrapper(outer);
+      if (outer && stampWrapper(outer)) hasTimelineChange = true;
     }
 
     if (currentSettings.quickCopy) {
@@ -1176,12 +1270,41 @@ function attachDomObserver() {
           }
           continue;
         }
+        if (
+          mutation.attributeName === "href" ||
+          mutation.attributeName === "ping" ||
+          mutation.attributeName === "title"
+        ) {
+          const target = mutation.target;
+          if (target.tagName !== "A") continue;
+          const rawHref = target.getAttribute("href") || "";
+          if (mutation.attributeName === "href") {
+            if (target.dataset.ctExpandedHref && rawHref !== target.dataset.ctExpandedHref) {
+              clearTcoMeta(target);
+            }
+            const row = target.closest(POST_SELECTOR);
+            if (row && (row.getAttribute("data-ct-ad")?.startsWith("?") || /[?&]twclid=/.test(rawHref))) {
+              pendingNodes.add(row);
+              added = true;
+            }
+          }
+          if (
+            (currentSettings.unshortenTco || currentSettings.strictPrivacy) &&
+            isExternalHttpUrl(rawHref) &&
+            !isExternalLinkDone(target, rawHref)
+          ) {
+            pendingNodes.add(target);
+            added = true;
+          }
+          continue;
+        }
         const row = mutation.target.closest(POST_SELECTOR);
         if (row) languageRows.add(row);
         if (mutation.attributeName === "data-href") {
           const target = mutation.target;
           if (!target.matches(POST_SELECTOR) || !extractTweetIdFromWrapper(target)) {
             target.removeAttribute("data-ct-lang");
+            target.removeAttribute("data-ct-ad");
           } else {
             pendingNodes.add(target);
             added = true;
@@ -1203,8 +1326,14 @@ function attachDomObserver() {
         added = true;
       }
     }
+    let langChanged = false;
     for (const row of languageRows) {
-      if (row.isConnected) stampWrapperLanguage(row, extractTweetIdFromWrapper(row), true);
+      if (row.isConnected && stampWrapperLanguage(row, extractTweetIdFromWrapper(row), true)) {
+        langChanged = true;
+      }
+    }
+    if (langChanged && isForYouActive()) {
+      evaluateForYouDedupe();
     }
     if (added && !rafPending) {
       rafPending = true;
@@ -1218,7 +1347,7 @@ function attachDomObserver() {
   domObserver.observe(target, {
     childList: true,
     subtree: true,
-    attributeFilter: ["data-href", "data-index", "lang"],
+    attributeFilter: ["data-href", "data-index", "lang", "href", "ping", "title"],
     attributes: true,
   });
 
@@ -1254,7 +1383,7 @@ export function ingestApiMetadata(payload) {
   if (payload.langs && typeof payload.langs === "object") {
     for (const [id, lang] of Object.entries(payload.langs)) {
       if (/^\d+$/.test(id) && typeof lang === "string" && /^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(lang) && !tweetLangMap.has(id)) {
-        boundedMapSet(tweetLangMap, id, lang);
+        boundedMapSet(tweetLangMap, id, lang.toLowerCase());
         langAdded = true;
       }
     }
@@ -1274,6 +1403,7 @@ export function ingestApiMetadata(payload) {
     for (let i = 0; i < wrappers.length; i++) {
       stampWrapper(wrappers[i]);
     }
+    evaluateForYouDedupe();
   }
 }
 
