@@ -1080,3 +1080,75 @@ test("reused anchor links re-strip tracking parameters and ping without looping 
     }
   }
 });
+
+test("auto-refresh blocker inspects cloned Request bodies and allows uninspectable bodies through", async () => {
+  const { installPageHooks } = await import("../src/page-hook.js");
+  const receivedBodies: string[] = [];
+  const doc: any = {
+    readyState: "complete",
+    documentElement: { getAttribute: (n: string) => (n === "data-ct-no-autorefresh" ? "1" : null) },
+    querySelector: (s: string) => (s === "main li[data-index]" ? {} : null),
+    querySelectorAll: () => [],
+    addEventListener: () => {},
+  };
+  const win: any = {
+    document: doc,
+    location: { href: "https://x.com/home", origin: "https://x.com" },
+    Response,
+    Headers,
+    Request,
+    fetch: async (input: any, init?: any) => {
+      const text = input instanceof Request ? await input.text() : typeof init?.body === "string" ? init.body : "<stream>";
+      receivedBodies.push(text);
+      return new Response('{"data":{"home":{"home_timeline_urt":{"instructions":[]}}}}', {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  };
+  (globalThis as any).document = doc;
+  installPageHooks(win);
+
+  const endpoint = "https://x.com/i/api/graphql/abc/HomeTimeline";
+  // 1. Initial load
+  await win.fetch(endpoint, { method: "POST", body: JSON.stringify({ variables: { count: 20 } }) });
+  expect(receivedBodies.length).toBe(1);
+
+  // 2. Request object WITHOUT cursor -> blocked
+  const pollReq = new Request(endpoint, {
+    method: "POST",
+    body: JSON.stringify({ variables: { count: 20 } }),
+  });
+  const blocked = await win.fetch(pollReq);
+  expect(blocked.status).toBe(200);
+  expect(receivedBodies.length).toBe(1);
+
+  // 3. Request object WITH cursor -> allowed AND original Request body remains unconsumed
+  const pagePayload = JSON.stringify({ variables: { count: 20, cursor: "DAAHCgABG..." } });
+  const pageReq = new Request(endpoint, { method: "POST", body: pagePayload });
+  await win.fetch(pageReq);
+  expect(receivedBodies.length).toBe(2);
+  expect(receivedBodies[1]).toBe(pagePayload);
+
+  // 4. Uninspectable ReadableStream body -> allowed through unchanged
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(pagePayload));
+      controller.close();
+    },
+  });
+  await win.fetch(endpoint, { method: "POST", body: stream });
+  expect(receivedBodies.length).toBe(3);
+
+  // 5. Request whose clone() throws -> allowed through unchanged
+  const uncloneable: any = {
+    url: endpoint,
+    method: "POST",
+    body: stream,
+    clone() {
+      throw new TypeError("Body is unusable");
+    },
+  };
+  await win.fetch(uncloneable);
+  expect(receivedBodies.length).toBe(4);
+});

@@ -743,31 +743,97 @@ export function installPageHooks(win = window, { privateHistory = false } = {}) 
     );
   } catch {}
 
-  function shouldBlockAutoRefresh(url, body) {
+  function canSkipAutoRefreshCheck(url) {
     const opName = getHomeTimelineOp(url);
-    if (!opName) return false;
-    if (!isAutoRefreshBlocked()) return false;
-
-    const vars = parseGraphqlVariables(url, body);
-    // Infinite scroll pagination ALWAYS carries a cursor -> never block!
-    if (vars && typeof vars.cursor === "string" && vars.cursor.length > 0) {
-      return false;
-    }
+    if (!opName) return true;
+    if (!isAutoRefreshBlocked()) return true;
 
     // First load of this timeline or empty screen -> always allow!
     const hasRenderedItems = Boolean(win.document?.querySelector?.("main li[data-index]"));
     if (!loadedTimelines.has(opName) || !hasRenderedItems) {
       loadedTimelines.add(opName);
-      return false;
+      return true;
     }
 
     // Explicit user click (tab switch, Home button, "Show N posts") -> allow!
     if (Date.now() - lastExplicitRefreshAt < EXPLICIT_REFRESH_WINDOW_MS) {
-      return false;
+      return true;
     }
 
+    return false;
+  }
+
+  function decodeSyncBody(body) {
+    if (body == null) return { ok: true, text: null };
+    if (typeof body === "string") return { ok: true, text: body };
+    if (typeof URLSearchParams === "function" && body instanceof URLSearchParams) {
+      return { ok: true, text: body.toString() };
+    }
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+      try {
+        return { ok: true, text: new TextDecoder().decode(body) };
+      } catch {
+        return { ok: false, text: null };
+      }
+    }
+    return { ok: false, text: null };
+  }
+
+  function shouldBlockWithText(url, text, hasBody) {
+    const vars = parseGraphqlVariables(url, text);
+    // Infinite scroll pagination ALWAYS carries a cursor -> never block!
+    if (vars && typeof vars.cursor === "string" && vars.cursor.length > 0) {
+      return false;
+    }
+    // If a body was present but variables could not be parsed safely, let it through unchanged.
+    if (hasBody && !vars) return false;
     // Background polling or tab-focus auto-refresh -> block cleanly!
     return true;
+  }
+
+  function shouldBlockAutoRefresh(url, body) {
+    if (canSkipAutoRefreshCheck(url)) return false;
+    const urlVars = parseGraphqlVariables(url, null);
+    if (urlVars && typeof urlVars.cursor === "string" && urlVars.cursor.length > 0) return false;
+    const decoded = decodeSyncBody(body);
+    if (!decoded.ok) return false;
+    return shouldBlockWithText(url, decoded.text, body != null && decoded.text !== "");
+  }
+
+  function shouldBlockFetchAutoRefresh(url, input, init) {
+    if (canSkipAutoRefreshCheck(url)) return false;
+    const urlVars = parseGraphqlVariables(url, null);
+    if (urlVars && typeof urlVars.cursor === "string" && urlVars.cursor.length > 0) return false;
+    const hasInitBody = init != null && init.body != null;
+    const rawBody = hasInitBody ? init.body : typeof input === "object" ? input?.body : null;
+    const decoded = decodeSyncBody(rawBody);
+    if (decoded.ok) {
+      return shouldBlockWithText(url, decoded.text, rawBody != null && decoded.text !== "");
+    }
+    if (hasInitBody) {
+      if (typeof Blob === "function" && rawBody instanceof Blob) {
+        return rawBody.text().then(
+          (text) => shouldBlockWithText(url, text, text !== ""),
+          () => false
+        );
+      }
+      // ReadableStream / FormData cannot be inspected safely without consuming it.
+      return false;
+    }
+    if (typeof input?.clone === "function") {
+      try {
+        return input
+          .clone()
+          .text()
+          .then(
+            (text) => shouldBlockWithText(url, text, text !== ""),
+            () => false
+          );
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   function filterApiText(url, rawText) {
@@ -890,7 +956,6 @@ export function installPageHooks(win = window, { privateHistory = false } = {}) 
       };
       win.fetch = function ctFetch(input, init) {
         const url = resolveRequestUrl(input);
-        const body = init?.body ?? (typeof input === "object" ? input?.body : null);
 
         if (isPrivacyEnabled() && isTelemetryUrl(url)) {
           return Promise.resolve(
@@ -901,73 +966,81 @@ export function installPageHooks(win = window, { privateHistory = false } = {}) 
           );
         }
 
-        if (shouldBlockAutoRefresh(url, body)) {
-          return Promise.resolve(
-            new win.Response(makeNoOpHomeTimelineBody(getHomeTimelineOp(url)), {
-              status: 200,
-              headers: { "content-type": "application/json" },
-            })
-          );
-        }
+        const makeBlockedResponse = () =>
+          new win.Response(makeNoOpHomeTimelineBody(getHomeTimelineOp(url)), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
 
-        const spacesPoll = SPACES_POLL_RE.exec(url)?.[1];
-        if (spacesPoll && getBoolFlag(FLAG_ATTR_MAP.hideSpaces, "hideSpaces", true)) {
-          return Promise.resolve(
-            new win.Response(SPACES_EMPTY[spacesPoll], { status: 200, headers: { "content-type": "application/json" } })
-          );
-        }
-
-        const widgetKey = hiddenWidgetFlag(url);
-        if (widgetKey && getBoolFlag(FLAG_ATTR_MAP[widgetKey], widgetKey, true)) {
-          return Promise.resolve(
-            new win.Response('{"data":{}}', { status: 200, headers: { "content-type": "application/json" } })
-          );
-        }
-
-        if (canReportSeen(url)) {
-          if (typeof init?.body === "string") {
-            init = { ...init, body: addSeenTweetIds(init.body, [...priorSeen()]) };
-          } else if ((init?.method || input?.method || "GET").toUpperCase() === "GET") {
-            const next = addSeenToQuery(url, priorSeen);
-            if (next !== url) input = input?.url ? new win.Request(next, input) : next;
+        const runFetch = () => {
+          const spacesPoll = SPACES_POLL_RE.exec(url)?.[1];
+          if (spacesPoll && getBoolFlag(FLAG_ATTR_MAP.hideSpaces, "hideSpaces", true)) {
+            return Promise.resolve(
+              new win.Response(SPACES_EMPTY[spacesPoll], { status: 200, headers: { "content-type": "application/json" } })
+            );
           }
-        }
 
-        const promise = fetchApi(input, init);
-        if (!GRAPHQL_RE.test(url)) {
-          // Non-GraphQL (REST, streaming Grok replies...) never carries timeline ads:
-          // hand it to X untouched and only tap link metadata in the background
-          if (API_INSPECT_RE.test(url)) {
-            promise
-              .then((res) => {
-                if (res?.ok && (res.headers?.get?.("content-type") || "").includes("json")) {
-                  res.clone().text().then(emitMetadata).catch(() => {});
-                }
-              })
-              .catch(() => {});
+          const widgetKey = hiddenWidgetFlag(url);
+          if (widgetKey && getBoolFlag(FLAG_ATTR_MAP[widgetKey], widgetKey, true)) {
+            return Promise.resolve(
+              new win.Response('{"data":{}}', { status: 200, headers: { "content-type": "application/json" } })
+            );
           }
-          return promise;
-        }
 
-        // Rewrite API JSON before X's code sees it: ads out (all timelines), home dedupe/lang, metadata tap
-        return promise.then(async (res) => {
-          if (!res || !res.ok) return res;
-          const ct = res.headers?.get?.("content-type") || "";
-          if (!ct.includes("json")) return res;
-          try {
-            const filtered = filterApiText(url, await res.clone().text());
-            if (!filtered.modified) return res;
-            const headers = new win.Headers(res.headers);
-            headers.delete("content-length");
-            return new win.Response(filtered.text, {
-              status: res.status,
-              statusText: res.statusText,
-              headers,
-            });
-          } catch {
-            return res;
+          if (canReportSeen(url)) {
+            if (typeof init?.body === "string") {
+              init = { ...init, body: addSeenTweetIds(init.body, [...priorSeen()]) };
+            } else if ((init?.method || input?.method || "GET").toUpperCase() === "GET") {
+              const next = addSeenToQuery(url, priorSeen);
+              if (next !== url) input = input?.url ? new win.Request(next, input) : next;
+            }
           }
-        });
+
+          const promise = fetchApi(input, init);
+          if (!GRAPHQL_RE.test(url)) {
+            // Non-GraphQL (REST, streaming Grok replies...) never carries timeline ads:
+            // hand it to X untouched and only tap link metadata in the background
+            if (API_INSPECT_RE.test(url)) {
+              promise
+                .then((res) => {
+                  if (res?.ok && (res.headers?.get?.("content-type") || "").includes("json")) {
+                    res.clone().text().then(emitMetadata).catch(() => {});
+                  }
+                })
+                .catch(() => {});
+            }
+            return promise;
+          }
+
+          // Rewrite API JSON before X's code sees it: ads out (all timelines), home dedupe/lang, metadata tap
+          return promise.then(async (res) => {
+            if (!res || !res.ok) return res;
+            const ct = res.headers?.get?.("content-type") || "";
+            if (!ct.includes("json")) return res;
+            try {
+              const filtered = filterApiText(url, await res.clone().text());
+              if (!filtered.modified) return res;
+              const headers = new win.Headers(res.headers);
+              headers.delete("content-length");
+              return new win.Response(filtered.text, {
+                status: res.status,
+                statusText: res.statusText,
+                headers,
+              });
+            } catch {
+              return res;
+            }
+          });
+        };
+
+        const blockDecision = shouldBlockFetchAutoRefresh(url, input, init);
+        if (blockDecision === true) {
+          return Promise.resolve(makeBlockedResponse());
+        }
+        if (blockDecision && typeof blockDecision.then === "function") {
+          return blockDecision.then((blocked) => (blocked ? makeBlockedResponse() : runFetch()));
+        }
+        return runFetch();
       };
     }
   } catch {}
