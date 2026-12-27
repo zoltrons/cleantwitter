@@ -8,12 +8,18 @@
   "update_url": "https://raw.githubusercontent.com/zoltrons/cleantwitter/main/updates.xml",
   "permissions": [
     "storage",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "alarms"
   ],
   "host_permissions": [
     "https://x.com/*",
     "https://twitter.com/*",
     "https://t.co/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "background": {
     "service_worker": "background.js"

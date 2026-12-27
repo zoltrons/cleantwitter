@@ -1,10 +1,12 @@
 import {
+  DEFAULT_SYNC_ENDPOINT,
   DEFAULTS,
   DNR_RULESET_ID,
   LANGUAGE_PRESETS,
   STORAGE_KEY,
   normalizeBlockedLangs,
 } from "./config.js";
+import { generateSyncKey, parseSetupInput } from "./sync-core.js";
 
 const PRESET_CODES = new Set(LANGUAGE_PRESETS.map((p) => p.code));
 let settings = { ...DEFAULTS, blockedLangs: [] };
@@ -15,6 +17,24 @@ const langCountBadge = document.getElementById("lang-count");
 const clearLangsBtn = document.getElementById("clear-langs-btn");
 const seenCountLabel = document.getElementById("seen-count-label");
 const clearSeenBtn = document.getElementById("clear-seen-btn");
+const syncDetails = document.getElementById("sync-details");
+const syncPill = document.getElementById("sync-pill");
+const syncStatus = document.getElementById("sync-status");
+const syncServerDetails = document.getElementById("sync-server-details");
+const syncServerLabel = document.getElementById("sync-server-label");
+const syncEndpointInput = document.getElementById("sync-endpoint");
+const syncResetEndpointBtn = document.getElementById("sync-reset-endpoint");
+const syncKeyInput = document.getElementById("sync-key");
+const syncToggleKeyBtn = document.getElementById("sync-toggle-key");
+const syncGenKeyBtn = document.getElementById("sync-gen-key");
+const syncSaveBtn = document.getElementById("sync-save-btn");
+const syncNowBtn = document.getElementById("sync-now-btn");
+const syncCopyBtn = document.getElementById("sync-copy-btn");
+const syncDisableBtn = document.getElementById("sync-disable-btn");
+const syncWipeBtn = document.getElementById("sync-wipe-btn");
+let lastSyncError = null;
+let lastSyncState = { enabled: false, endpoint: DEFAULT_SYNC_ENDPOINT, key: "" };
+let wipeConfirmTimer = null;
 
 function buildLanguageChips() {
   if (!chipsContainer) return;
@@ -116,13 +136,141 @@ function queryActiveXTab(msg, cb) {
   }
 }
 
+function sendBg(msg) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(msg, (res) => {
+        if (chrome.runtime.lastError) resolve(null);
+        else resolve(res || null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 function refreshSeenCount() {
   queryActiveXTab({ type: "CT_GET_SEEN_COUNT" }, (res) => {
     if (!seenCountLabel) return;
     if (res && typeof res.count === "number") {
       seenCountLabel.textContent = `${res.count} seen posts remembered`;
-    } else {
-      seenCountLabel.textContent = "Seen memory active on For You";
+      return;
+    }
+    sendBg({ type: "CT_SYNC_GET_STATUS" }).then((st) => {
+      if (!seenCountLabel) return;
+      if (st && typeof st.seenCount === "number") {
+        seenCountLabel.textContent = `${st.seenCount} seen posts remembered`;
+      } else {
+        seenCountLabel.textContent = "Seen memory active on For You";
+      }
+    });
+  });
+}
+
+function formatRelativeTime(ms) {
+  if (!ms) return "never";
+  const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (sec < 10) return "just now";
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  return `${hr}h ago`;
+}
+
+function updateServerLabel(endpoint) {
+  const effective = (endpoint || "").trim() || DEFAULT_SYNC_ENDPOINT;
+  const isCustom = effective !== DEFAULT_SYNC_ENDPOINT;
+  if (syncServerLabel) {
+    try {
+      const host = new URL(effective).host;
+      syncServerLabel.textContent = isCustom
+        ? `Server: Custom (${host})`
+        : "Server: Built-in zero-knowledge relay";
+    } catch {
+      syncServerLabel.textContent = "Server: Custom";
+    }
+  }
+  if (syncCopyBtn) {
+    syncCopyBtn.textContent = isCustom ? "Copy Setup" : "Copy Key";
+  }
+}
+
+function renderSyncStatus(st, hydrateInputs = false) {
+  if (!st || !syncPill || !syncStatus) return;
+  lastSyncError = st.lastError || null;
+  lastSyncState = { ...lastSyncState, ...st };
+
+  const effectiveEndpoint = st.endpoint || DEFAULT_SYNC_ENDPOINT;
+  const isCustom = effectiveEndpoint !== DEFAULT_SYNC_ENDPOINT;
+
+  if (hydrateInputs) {
+    if (syncEndpointInput) {
+      syncEndpointInput.placeholder = DEFAULT_SYNC_ENDPOINT;
+      if (!syncEndpointInput.value && isCustom) {
+        syncEndpointInput.value = effectiveEndpoint;
+      }
+    }
+    if (syncKeyInput && !syncKeyInput.value && st.key) {
+      syncKeyInput.value = st.key;
+    }
+    if (syncServerDetails && isCustom) {
+      syncServerDetails.open = true;
+    }
+    if (syncDetails && st.lastError) {
+      syncDetails.open = true;
+    }
+  }
+
+  updateServerLabel(syncEndpointInput?.value || effectiveEndpoint);
+
+  if (st.lastError) {
+    syncPill.textContent = "Error";
+    syncPill.dataset.state = "err";
+    syncStatus.textContent = st.lastError;
+    syncStatus.dataset.error = "1";
+  } else if (st.enabled) {
+    syncPill.textContent = st.syncing ? "Syncing..." : "On";
+    syncPill.dataset.state = "ok";
+    const when = st.lastSyncAt ? `Synced ${formatRelativeTime(st.lastSyncAt)}` : "Connected";
+    const revTag = st.lastRev ? ` · rev ${st.lastRev}` : "";
+    syncStatus.textContent = `${when}${revTag} · ${st.seenCount ?? 0} seen · 64 KB E2EE`;
+    delete syncStatus.dataset.error;
+  } else {
+    syncPill.textContent = "Off";
+    delete syncPill.dataset.state;
+    syncStatus.textContent =
+      "Zero-knowledge E2EE sync (fixed 64 KB padded blob, anti-rollback, zero accounts).";
+    delete syncStatus.dataset.error;
+  }
+
+  if (syncSaveBtn) {
+    syncSaveBtn.textContent = st.enabled ? "Save" : "Enable & Sync";
+  }
+  if (syncNowBtn) syncNowBtn.hidden = !st.enabled;
+  if (syncCopyBtn) syncCopyBtn.hidden = !st.key;
+  if (syncDisableBtn) syncDisableBtn.hidden = !st.enabled;
+  if (syncWipeBtn) syncWipeBtn.hidden = !st.key;
+}
+
+function setSyncBusy(busy) {
+  for (const btn of [syncSaveBtn, syncNowBtn, syncDisableBtn, syncWipeBtn]) {
+    if (btn) btn.disabled = busy;
+  }
+}
+
+function requestOriginPermission(origin) {
+  return new Promise((resolve) => {
+    try {
+      if (!chrome.permissions?.request) {
+        resolve(true);
+        return;
+      }
+      chrome.permissions.request({ origins: [`${origin}/*`] }, (granted) => {
+        resolve(Boolean(!chrome.runtime?.lastError && granted));
+      });
+    } catch {
+      resolve(false);
     }
   });
 }
@@ -183,40 +331,14 @@ clearLangsBtn?.addEventListener("click", () => {
 });
 
 clearSeenBtn?.addEventListener("click", () => {
-  try {
-    chrome.tabs.query({ url: ["https://x.com/*", "https://twitter.com/*"] }, (tabs) => {
-      if (chrome.runtime.lastError) {
-        if (seenCountLabel) seenCountLabel.textContent = "Open x.com to clear seen memory";
-        return;
-      }
-      const list = Array.isArray(tabs) ? tabs.filter((t) => t?.id) : [];
-      if (list.length === 0) {
-        if (seenCountLabel) seenCountLabel.textContent = "Open x.com to clear seen memory";
-        return;
-      }
-      let cleared = false;
-      let remaining = list.length;
-      for (const tab of list) {
-        chrome.tabs.sendMessage(tab.id, { type: "CT_CLEAR_SEEN" }, (res) => {
-          if (!chrome.runtime.lastError && res?.ok) cleared = true;
-          remaining--;
-          if (remaining === 0 && seenCountLabel) {
-            seenCountLabel.textContent = cleared
-              ? "0 seen posts remembered"
-              : "Reload x.com tab to clear seen memory";
-          }
-        });
-      }
-    });
-  } catch {
-    queryActiveXTab({ type: "CT_CLEAR_SEEN" }, (res) => {
-      if (seenCountLabel) {
-        seenCountLabel.textContent = res?.ok
-          ? "0 seen posts remembered"
-          : "Open x.com to clear seen memory";
-      }
-    });
-  }
+  sendBg({ type: "CT_CLEAR_SEEN_GLOBAL" }).then((res) => {
+    if (seenCountLabel) {
+      seenCountLabel.textContent = res?.ok
+        ? "0 seen posts remembered"
+        : "Open x.com to clear seen memory";
+    }
+    sendBg({ type: "CT_SYNC_GET_STATUS" }).then((st) => renderSyncStatus(st));
+  });
 });
 
 document.getElementById("reset-btn")?.addEventListener("click", () => {
@@ -225,3 +347,159 @@ document.getElementById("reset-btn")?.addEventListener("click", () => {
   renderUI();
   save();
 });
+
+// Keep popup UI in sync if remote sync pulls updated settings while popup is open
+try {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "sync" && changes[STORAGE_KEY]?.newValue) {
+      settings = {
+        ...DEFAULTS,
+        ...changes[STORAGE_KEY].newValue,
+        blockedLangs: normalizeBlockedLangs(changes[STORAGE_KEY].newValue.blockedLangs),
+      };
+      renderUI();
+    }
+  });
+} catch {}
+
+// Auto-split pasted "https://worker.workers.dev#<syncKey>" into either field
+function handleCombinedPaste(raw) {
+  const hashIdx = raw.indexOf("#");
+  if (hashIdx === -1 || !/^https?:\/\//i.test(raw.trim())) return false;
+  const ep = raw.slice(0, hashIdx).trim();
+  const k = raw.slice(hashIdx + 1).trim();
+  if (!ep || !k) return false;
+  if (syncEndpointInput) {
+    syncEndpointInput.value = ep === DEFAULT_SYNC_ENDPOINT ? "" : ep;
+  }
+  if (syncKeyInput) syncKeyInput.value = k;
+  if (syncServerDetails && ep !== DEFAULT_SYNC_ENDPOINT) syncServerDetails.open = true;
+  updateServerLabel(ep);
+  return true;
+}
+
+syncEndpointInput?.addEventListener("input", () => {
+  if (!handleCombinedPaste(syncEndpointInput.value)) {
+    updateServerLabel(syncEndpointInput.value);
+  }
+});
+
+syncKeyInput?.addEventListener("input", () => {
+  handleCombinedPaste(syncKeyInput.value);
+});
+
+syncResetEndpointBtn?.addEventListener("click", () => {
+  if (syncEndpointInput) syncEndpointInput.value = "";
+  updateServerLabel(DEFAULT_SYNC_ENDPOINT);
+});
+
+syncToggleKeyBtn?.addEventListener("click", () => {
+  if (!syncKeyInput || !syncToggleKeyBtn) return;
+  const hidden = syncKeyInput.type === "password";
+  syncKeyInput.type = hidden ? "text" : "password";
+  syncToggleKeyBtn.textContent = hidden ? "Hide" : "Show";
+});
+
+syncGenKeyBtn?.addEventListener("click", () => {
+  if (!syncKeyInput) return;
+  syncKeyInput.value = generateSyncKey();
+  syncKeyInput.type = "text";
+  if (syncToggleKeyBtn) syncToggleKeyBtn.textContent = "Hide";
+});
+
+syncSaveBtn?.addEventListener("click", async () => {
+  if (!syncKeyInput) return;
+  let parsed;
+  try {
+    parsed = parseSetupInput(syncEndpointInput?.value || "", syncKeyInput.value);
+    if (!parsed.key) {
+      parsed.key = generateSyncKey();
+    }
+    if (syncEndpointInput) {
+      syncEndpointInput.value = parsed.isCustomEndpoint ? parsed.endpoint : "";
+    }
+    syncKeyInput.value = parsed.key;
+  } catch (err) {
+    renderSyncStatus({ ...lastSyncState, lastError: err.message });
+    return;
+  }
+
+  // Must request optional host permission directly inside user click gesture
+  const granted = await requestOriginPermission(parsed.origin);
+  if (!granted) {
+    renderSyncStatus({
+      ...lastSyncState,
+      lastError: `Permission denied for ${parsed.origin}`,
+    });
+    return;
+  }
+
+  const shouldResetRev = Boolean(lastSyncError && /missing|rollback/i.test(lastSyncError));
+  setSyncBusy(true);
+  if (syncPill) syncPill.textContent = "Syncing...";
+  const st = await sendBg({
+    type: "CT_SYNC_SAVE",
+    enabled: true,
+    endpoint: parsed.endpoint,
+    key: parsed.key,
+    resetRev: shouldResetRev,
+  });
+  setSyncBusy(false);
+  renderSyncStatus(st);
+  refreshSeenCount();
+});
+
+syncNowBtn?.addEventListener("click", async () => {
+  setSyncBusy(true);
+  if (syncPill) syncPill.textContent = "Syncing...";
+  const st = await sendBg({ type: "CT_SYNC_NOW" });
+  setSyncBusy(false);
+  renderSyncStatus(st);
+  refreshSeenCount();
+});
+
+syncCopyBtn?.addEventListener("click", async () => {
+  const key = syncKeyInput?.value?.trim();
+  if (!key) return;
+  const customEp = syncEndpointInput?.value?.trim();
+  const toCopy = customEp && customEp !== DEFAULT_SYNC_ENDPOINT ? `${customEp}#${key}` : key;
+  try {
+    await navigator.clipboard.writeText(toCopy);
+    const orig = syncCopyBtn.textContent;
+    syncCopyBtn.textContent = "Copied!";
+    setTimeout(() => {
+      syncCopyBtn.textContent = orig;
+    }, 1400);
+  } catch {}
+});
+
+syncDisableBtn?.addEventListener("click", async () => {
+  setSyncBusy(true);
+  const st = await sendBg({ type: "CT_SYNC_SAVE", enabled: false });
+  setSyncBusy(false);
+  renderSyncStatus(st);
+});
+
+syncWipeBtn?.addEventListener("click", async () => {
+  if (!syncWipeBtn) return;
+  // Two-click inline confirmation (window.confirm dismisses Chromium extension popups)
+  if (syncWipeBtn.dataset.armed !== "1") {
+    syncWipeBtn.dataset.armed = "1";
+    syncWipeBtn.textContent = "Confirm Wipe?";
+    clearTimeout(wipeConfirmTimer);
+    wipeConfirmTimer = setTimeout(() => {
+      delete syncWipeBtn.dataset.armed;
+      syncWipeBtn.textContent = "Wipe";
+    }, 4000);
+    return;
+  }
+  clearTimeout(wipeConfirmTimer);
+  delete syncWipeBtn.dataset.armed;
+  syncWipeBtn.textContent = "Wipe";
+  setSyncBusy(true);
+  const st = await sendBg({ type: "CT_SYNC_WIPE_REMOTE" });
+  setSyncBusy(false);
+  renderSyncStatus(st);
+});
+
+sendBg({ type: "CT_SYNC_GET_STATUS" }).then((st) => renderSyncStatus(st, true));

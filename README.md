@@ -56,6 +56,7 @@ Hidden posts collapse to 1px instead of `display: none`. X's virtual list ignore
 - **Tracking parameters** (`utm_*`, `twclid`, `fbclid`, `gclid`, `ref_src`, `s`/`t` on post links, YouTube `si`, …) are stripped from the address bar, from every external link in the timeline, and from links copied with X's own **Copy link**.
 - **External links** open with `noopener noreferrer` and lose their `ping` attribute.
 - **In-page beacons** (`sendBeacon`, `fetch`, `XMLHttpRequest`) to telemetry endpoints are answered locally, so X never retries them.
+- **Encrypted Sync (optional, off by default):** syncs settings and seen posts across browsers using a 256-bit key with AES-256-GCM, HKDF domain separation, fixed 64 KiB padding, and monotonic anti-rollback counters. Uses the built-in zero-knowledge relay or any self-hosted endpoint ([`sync-worker/`](sync-worker/README.md)); host permissions are requested only when enabled.
 
 ### Timeline
 
@@ -105,8 +106,11 @@ src/
   clean.css                 all hiding and theming, driven by <html data-ct-*> flags
   rules-network.json        declarativeNetRequest rules
   extension-*.js            extension entry points (background, content, page hook, popup)
+  sync-core.js              E2EE sync crypto, fixed-size padding, and LWW/set merge
+  sync-engine.js            background sync state machine and alarm scheduler
   userscript-entry.js       userscript entry point
   extension/                manifest, popup and icons (copied as-is)
+sync-worker/                optional self-hostable Cloudflare Worker + D1 zero-knowledge relay
 scripts/build.ts            builds every output
 tests/                      bun tests and an anonymized DOM fixture
 userscript/, ublock/        generated, committed so they can be installed from a raw URL

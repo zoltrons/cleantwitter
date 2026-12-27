@@ -84,6 +84,10 @@ export const LANGUAGE_PRESETS = Object.freeze([
 
 export const STORAGE_KEY = "cleantwitter_settings_v1";
 export const SEEN_STORAGE_KEY = "cleantwitter_seen_foryou_v1";
+export const SEEN_LOCAL_KEY = "cleantwitter_seen_local_v1";
+export const SETTINGS_META_KEY = "cleantwitter_settings_meta_v1";
+export const SYNC_CONFIG_KEY = "cleantwitter_sync_config_v1";
+export const DEFAULT_SYNC_ENDPOINT = "https://cleantwitter-sync.2g8nbyrb.workers.dev";
 export const DNR_RULESET_ID = "telemetry_blocker";
 
 // Safe universal tracking query params (never touch search q/f/src, YouTube v, OAuth tokens, etc.)
@@ -198,4 +202,28 @@ export function canonicalTweetUrl(href) {
   const m = pathname.match(STATUS_PATH_RE);
   if (!m) return null;
   return `https://x.com/${m[1]}/status/${m[2]}`;
+}
+
+const META_REFRESH_RE = /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'>\s]+)/i;
+const JS_REPLACE_RE = /location\.replace\(\s*["'](https?:\/\/[^"']+)["']\s*\)/i;
+const TITLE_URL_RE = /<title>\s*(https?:\/\/[^<\s]+)\s*<\/title>/i;
+
+function decodeHtmlEntities(str) {
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&#x2F;/gi, "/")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+}
+
+/** Extract destination URL from t.co HTML redirect interstitials. */
+export function extractRedirectFromHtml(html) {
+  if (!html || typeof html !== "string") return null;
+  const meta = html.match(META_REFRESH_RE);
+  if (meta?.[1]) return decodeHtmlEntities(meta[1].trim());
+  const js = html.match(JS_REPLACE_RE);
+  if (js?.[1]) return js[1].replace(/\\\//g, "/").trim();
+  const title = html.match(TITLE_URL_RE);
+  if (title?.[1]) return decodeHtmlEntities(title[1].trim());
+  return null;
 }

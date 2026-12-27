@@ -1,5 +1,11 @@
-import { DEFAULTS, STORAGE_KEY } from "./config.js";
-import { bootRuntime, clearSeenForYou, getSeenCount } from "./runtime.js";
+import { DEFAULTS, SEEN_LOCAL_KEY, STORAGE_KEY } from "./config.js";
+import {
+  bootRuntime,
+  clearSeenForYou,
+  getSeenCount,
+  getSeenEntries,
+  mergeExternalSeen,
+} from "./runtime.js";
 
 function resolveTcoViaBackground(url, strictPrivacy) {
   return new Promise((resolve) => {
@@ -20,6 +26,23 @@ function resolveTcoViaBackground(url, strictPrivacy) {
   });
 }
 
+function pushSeenToBackground(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  try {
+    chrome.runtime.sendMessage({ type: "CT_SEEN_PUSH", entries }, () => {
+      void chrome.runtime?.lastError;
+    });
+  } catch {}
+}
+
+function notifySeenClearToBackground(clearedAt) {
+  try {
+    chrome.runtime.sendMessage({ type: "CT_SEEN_CLEAR", clearedAt }, () => {
+      void chrome.runtime?.lastError;
+    });
+  } catch {}
+}
+
 bootRuntime(
   (cb) => {
     try {
@@ -36,11 +59,38 @@ bootRuntime(
         if (area === "sync" && changes[STORAGE_KEY]?.newValue) {
           cb({ ...DEFAULTS, ...changes[STORAGE_KEY].newValue });
         }
+        if (area === "local" && changes[SEEN_LOCAL_KEY]?.newValue) {
+          const val = changes[SEEN_LOCAL_KEY].newValue;
+          mergeExternalSeen(val.entries || [], val.clearedAt || 0, {
+            applyToPreviouslySeen: false,
+          });
+        }
       });
     } catch {}
   },
-  resolveTcoViaBackground
+  resolveTcoViaBackground,
+  {
+    onFlush: pushSeenToBackground,
+    onClear: notifySeenClearToBackground,
+  }
 );
+
+// Hydrate seen store from extension local storage (includes remote-synced seen tweets)
+// and seed background storage with any pre-existing localStorage entries.
+try {
+  chrome.runtime.sendMessage({ type: "CT_SEEN_GET_LOCAL" }, (remote) => {
+    if (chrome.runtime.lastError) return;
+    const localBefore = getSeenEntries();
+    if (remote && (Array.isArray(remote.entries) || typeof remote.clearedAt === "number")) {
+      mergeExternalSeen(remote.entries || [], remote.clearedAt || 0, {
+        applyToPreviouslySeen: true,
+      });
+    }
+    if (localBefore.length > 0) {
+      pushSeenToBackground(localBefore);
+    }
+  });
+} catch {}
 
 try {
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -50,7 +100,7 @@ try {
       return;
     }
     if (msg.type === "CT_CLEAR_SEEN") {
-      clearSeenForYou();
+      clearSeenForYou({ notifySync: !msg.fromSync });
       sendResponse({ ok: true, count: 0 });
     }
   });

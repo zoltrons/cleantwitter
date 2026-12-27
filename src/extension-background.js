@@ -5,34 +5,15 @@
    then scrubs tracking params before returning the original destination URL.
    ========================================================================== */
 
-import { cleanTrackingUrl } from "./config.js";
+import { cleanTrackingUrl, extractRedirectFromHtml } from "./config.js";
+import { handleSyncMessage, initSyncBackground } from "./sync-engine.js";
+
+export { extractRedirectFromHtml };
 
 const TCO_RE = /^https?:\/\/t\.co\/[A-Za-z0-9]+$/i;
-const META_REFRESH_RE = /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'>\s]+)/i;
-const JS_REPLACE_RE = /location\.replace\(\s*["'](https?:\/\/[^"']+)["']\s*\)/i;
-const TITLE_URL_RE = /<title>\s*(https?:\/\/[^<\s]+)\s*<\/title>/i;
 
 const cache = new Map();
 const MAX_CACHE = 1000;
-
-function decodeHtmlEntities(str) {
-  return str
-    .replace(/&amp;/g, "&")
-    .replace(/&#x2F;/gi, "/")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-}
-
-export function extractRedirectFromHtml(html) {
-  if (!html || typeof html !== "string") return null;
-  const meta = html.match(META_REFRESH_RE);
-  if (meta?.[1]) return decodeHtmlEntities(meta[1].trim());
-  const js = html.match(JS_REPLACE_RE);
-  if (js?.[1]) return js[1].replace(/\\\//g, "/").trim();
-  const title = html.match(TITLE_URL_RE);
-  if (title?.[1]) return decodeHtmlEntities(title[1].trim());
-  return null;
-}
 
 async function resolveTcoCookieless(rawUrl, stripTrackers = true) {
   const normalized = String(rawUrl || "").trim().replace(/^http:/i, "https:");
@@ -73,13 +54,27 @@ async function resolveTcoCookieless(rawUrl, stripTrackers = true) {
 }
 
 if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
+  initSyncBackground();
+
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (!msg || msg.type !== "CT_RESOLVE_TCO" || typeof msg.url !== "string") return;
-    // Only our content scripts on X may ask; content scripts are the least trusted extension context
-    if (!/^https:\/\/(?:x|twitter)\.com\//.test(sender.url || "")) return;
-    resolveTcoCookieless(msg.url, msg.strictPrivacy !== false)
-      .then((resolved) => sendResponse({ resolved }))
-      .catch(() => sendResponse({ resolved: null }));
-    return true; // keep channel open for async response
+    if (!msg || typeof msg !== "object") return;
+
+    if (msg.type === "CT_RESOLVE_TCO" && typeof msg.url === "string") {
+      // Only our content scripts on X may ask; content scripts are the least trusted extension context
+      if (!/^https:\/\/(?:x|twitter)\.com\//.test(sender.url || "")) return;
+      resolveTcoCookieless(msg.url, msg.strictPrivacy !== false)
+        .then((resolved) => sendResponse({ resolved }))
+        .catch(() => sendResponse({ resolved: null }));
+      return true; // keep channel open for async response
+    }
+
+    if (typeof msg.type === "string" && (msg.type.startsWith("CT_SYNC_") || msg.type.startsWith("CT_SEEN_") || msg.type === "CT_CLEAR_SEEN_GLOBAL")) {
+      handleSyncMessage(msg, sender)
+        .then((res) => {
+          if (res !== undefined) sendResponse(res);
+        })
+        .catch((err) => sendResponse({ error: err?.message || "Sync error" }));
+      return true;
+    }
   });
 }

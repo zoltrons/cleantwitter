@@ -1,5 +1,4 @@
-import { DEFAULTS, STORAGE_KEY, cleanTrackingUrl, normalizeBlockedLangs } from "./config.js";
-import { extractRedirectFromHtml } from "./extension-background.js";
+import { DEFAULTS, STORAGE_KEY, cleanTrackingUrl, extractRedirectFromHtml, normalizeBlockedLangs } from "./config.js";
 import { installPageHooks } from "./page-hook.js";
 import { applySettings, bootRuntime, clearSeenForYou, getSeenCount } from "./runtime.js";
 

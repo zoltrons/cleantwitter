@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cleantwitter-sync",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "observability": {
+    "enabled": false
+  },
+  "vars": {
+    "MAX_SLOTS": "256"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cleantwitter-sync",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+    }
+  ]
+}

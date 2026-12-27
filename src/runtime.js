@@ -91,6 +91,7 @@ const dwellTimers = new Map(); // tweetId -> timeout handle
 let seenDirty = false;
 let seenFlushTimer = null;
 let wasForYouActive = false;
+let seenSyncHooks = null;
 
 function boundedMapSet(map, key, value, max = MAX_META_CACHE) {
   if (map.size >= max && !map.has(key)) {
@@ -811,7 +812,77 @@ export function flushSeenStore() {
     const trimmed = entries.length > MAX_SEEN_IDS ? entries.slice(-MAX_SEEN_IDS) : entries;
     seenStore = new Map(trimmed);
     localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
+    try {
+      seenSyncHooks?.onFlush?.(trimmed);
+    } catch {}
   } catch {}
+}
+
+export function getSeenEntries() {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const out = [];
+  for (const [id, ts] of seenStore.entries()) {
+    if (nowSec - ts <= SEEN_TTL_SEC) out.push([id, ts]);
+  }
+  out.sort((a, b) => a[1] - b[1]);
+  return out.length > MAX_SEEN_IDS ? out.slice(-MAX_SEEN_IDS) : out;
+}
+
+/** Merge externally synced seen tweets into localStorage + runtime state without jolting live feed. */
+export function mergeExternalSeen(entries, clearedAt = 0, { applyToPreviouslySeen = false } = {}) {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const minTs = Math.max(nowSec - SEEN_TTL_SEC, Math.floor(Number(clearedAt) || 0));
+
+  let changed = false;
+  for (const [id, ts] of [...seenStore.entries()]) {
+    if (ts <= minTs) {
+      seenStore.delete(id);
+      previouslySeen.delete(id);
+      changed = true;
+    }
+  }
+
+  let added = false;
+  if (Array.isArray(entries)) {
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!Array.isArray(e) || typeof e[0] !== "string" || typeof e[1] !== "number") continue;
+      const ts = Math.floor(e[1]);
+      if (ts <= minTs) continue;
+      const prev = seenStore.get(e[0]);
+      if (prev === undefined || ts > prev) {
+        seenStore.set(e[0], ts);
+        if (applyToPreviouslySeen) previouslySeen.add(e[0]);
+        added = true;
+        changed = true;
+      }
+    }
+  }
+
+  const merged = [];
+  for (const [id, ts] of seenStore.entries()) {
+    if (ts > minTs) merged.push([id, ts]);
+  }
+  merged.sort((a, b) => a[1] - b[1]);
+  const trimmed = merged.length > MAX_SEEN_IDS ? merged.slice(-MAX_SEEN_IDS) : merged;
+  seenStore = new Map(trimmed);
+
+  if (changed || (trimmed.length === 0 && clearedAt > 0)) {
+    try {
+      if (trimmed.length === 0 && clearedAt > 0) {
+        localStorage.removeItem(SEEN_STORAGE_KEY);
+        window.postMessage({ __ct: "clear_seen" }, location.origin);
+        clearLiveDedupeMarks();
+      } else {
+        localStorage.setItem(SEEN_STORAGE_KEY, JSON.stringify(trimmed));
+      }
+    } catch {}
+  }
+
+  if (added && applyToPreviouslySeen && document.body) {
+    evaluateForYouDedupe();
+  }
+  return trimmed;
 }
 
 function scheduleSeenFlush() {
@@ -836,7 +907,7 @@ export function getSeenCount() {
   return seenStore.size;
 }
 
-export function clearSeenForYou() {
+export function clearSeenForYou({ notifySync = true } = {}) {
   seenStore.clear();
   previouslySeen.clear();
   for (const timer of dwellTimers.values()) clearTimeout(timer);
@@ -851,6 +922,11 @@ export function clearSeenForYou() {
     window.postMessage({ __ct: "clear_seen" }, location.origin);
   } catch {}
   clearLiveDedupeMarks();
+  if (notifySync) {
+    try {
+      seenSyncHooks?.onClear?.(Math.floor(Date.now() / 1000));
+    } catch {}
+  }
 }
 
 function clearLiveDedupeMarks() {
@@ -1411,10 +1487,11 @@ export function setTcoResolver(fn) {
 /* --------------------------------------------------------------------------
    BOOT ENTRYPOINT
    -------------------------------------------------------------------------- */
-export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn) {
+export function bootRuntime(loadAsyncSettings, subscribeChanges, resolveTcoFn, seenHooks) {
   if (typeof resolveTcoFn === "function") {
     asyncTcoResolver = resolveTcoFn;
   }
+  seenSyncHooks = seenHooks && typeof seenHooks === "object" ? seenHooks : null;
   loadSeenStore();
   attachMessageBridge();
 

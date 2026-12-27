@@ -194,6 +194,70 @@
           <input type="checkbox" switch data-key="zenMode" />
         </label>
       </section>
+
+      <details class="ct-group ct-sync-group" id="sync-details">
+        <summary class="ct-sync-summary">
+          <h2>Encrypted Sync (E2EE)</h2>
+          <span class="ct-sync-pill" id="sync-pill">Off</span>
+        </summary>
+        <div class="ct-sync-body">
+          <p class="ct-meta ct-sync-status" id="sync-status">
+            Zero-knowledge E2EE sync (fixed 64 KB padded blob, anti-rollback, zero accounts).
+          </p>
+          <label class="ct-field">
+            <span class="ct-field-label">256-bit Sync Key (or paste custom setup link)</span>
+            <div class="ct-key-row">
+              <input
+                type="password"
+                id="sync-key"
+                class="ct-input"
+                placeholder="Click New or paste key from other browser"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button type="button" id="sync-toggle-key" class="ct-mini-btn" title="Show/hide key">
+                Show
+              </button>
+              <button type="button" id="sync-gen-key" class="ct-mini-btn" title="Generate new 256-bit key">
+                New
+              </button>
+            </div>
+          </label>
+          <div class="ct-sync-actions">
+            <button type="button" id="sync-save-btn" class="ct-btn-primary">Enable &amp; Sync</button>
+            <button type="button" id="sync-now-btn" class="ct-mini-btn" hidden>Sync Now</button>
+            <button type="button" id="sync-copy-btn" class="ct-mini-btn" hidden>Copy Key</button>
+            <button type="button" id="sync-disable-btn" class="ct-mini-btn" hidden>Disable</button>
+            <button type="button" id="sync-wipe-btn" class="ct-mini-btn ct-danger-btn" hidden title="Delete encrypted blob from server">
+              Wipe
+            </button>
+          </div>
+          <details class="ct-sync-advanced" id="sync-server-details">
+            <summary class="ct-sync-adv-summary">
+              <span id="sync-server-label">Server: Built-in zero-knowledge relay</span>
+            </summary>
+            <div class="ct-sync-adv-body">
+              <div class="ct-key-row">
+                <input
+                  type="url"
+                  id="sync-endpoint"
+                  class="ct-input"
+                  placeholder="Default built-in relay"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label="Custom sync server URL"
+                />
+                <button type="button" id="sync-reset-endpoint" class="ct-mini-btn" title="Use built-in default relay">
+                  Default
+                </button>
+              </div>
+              <p class="ct-meta ct-sync-hint">
+                Optional: self-host <code>sync-worker/</code> on your own Cloudflare account and paste its URL here.
+              </p>
+            </div>
+          </details>
+        </div>
+      </details>
     </main>
 
     <script src="popup.js"></script>
